@@ -517,16 +517,122 @@ class _LogPageState extends State<LogPage> {
                         '${d.versionName} · ${d.count} 条 · ${_ago(d.lastAt)}',
                         style: const TextStyle(fontSize: 15, color: TingColors.muted),
                       ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${d.model} · 设备号 #${_short(d.deviceId)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13, color: TingColors.muted),
+                      ),
                     ],
                   ),
                 ),
-                const Icon(Icons.chevron_right_rounded, size: 28, color: TingColors.muted),
+                // 设备一多，光看型号分不清谁是谁：
+                // 同型号两台手机名字一模一样。这里固定显示设备号后 4 位。
+                PopupMenuButton<String>(
+                  tooltip: '设备操作',
+                  icon: const Icon(Icons.more_vert_rounded, size: 26, color: TingColors.muted),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  onSelected: (v) {
+                    if (v == 'rename') _renameRemote(d);
+                    if (v == 'delete') _deleteRemote(d);
+                  },
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(
+                      value: 'rename',
+                      child: Text('重命名（谁在用）', style: TextStyle(fontSize: 17)),
+                    ),
+                    const PopupMenuItem(
+                      value: 'delete',
+                      child: Text('删除这台设备的日志', style: TextStyle(fontSize: 17)),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
         );
       },
     );
+  }
+
+  /// 设备号后 4 位，用来区分同型号的两台手机
+  static String _short(String id) =>
+      id.length <= 4 ? id : id.substring(id.length - 4);
+
+  Future<void> _renameRemote(RemoteDevice d) async {
+    final ctl = TextEditingController(text: d.deviceName);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('这台是谁在用？', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '型号 ${d.model} · 设备号 #${_short(d.deviceId)}',
+              style: const TextStyle(fontSize: 15, color: TingColors.muted),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctl,
+              autofocus: true,
+              style: const TextStyle(fontSize: 19),
+              decoration: const InputDecoration(
+                labelText: '名字',
+                hintText: '爷爷的手机',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, ctl.text.trim()),
+            child: const Text('保存', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
+    if (name == null || name.isEmpty) return;
+    final ok = await LogReporter.instance.renameDevice(d.deviceId, name);
+    // 改的正好是本机：本地也存一份，之后上报带的就是新名字
+    if (d.deviceId == AppLog.instance.deviceId) {
+      await AppLog.instance.setDeviceName(name);
+    }
+    if (!mounted) return;
+    showTip(context, ok ? '已改名为「$name」' : '改名失败：网络不通');
+    await _loadDevices();
+  }
+
+  Future<void> _deleteRemote(RemoteDevice d) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删掉这台设备的日志？', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+        content: Text(
+          '「${d.deviceName.isNotEmpty ? d.deviceName : d.model}」的 ${d.count} 条日志会被删除，'
+          '没法恢复。\n\n'
+          '适合清掉重装、测试留下的多余设备。手机还在用的设备删了也没关系，'
+          '下次上报会重新建。',
+          style: const TextStyle(fontSize: 18, height: 1.6),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('删除', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final done = await LogReporter.instance.deleteDevice(d.deviceId);
+    if (!mounted) return;
+    showTip(context, done ? '已删除' : '删除失败：网络不通');
+    await _loadDevices();
   }
 
   String _ago(DateTime? t) {
@@ -572,7 +678,7 @@ class _LogPageState extends State<LogPage> {
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Text(
-                '这台叫「${AppLog.instance.deviceName}」· 设备号 ${AppLog.instance.deviceId} · 点这里改名',
+                '这台叫「${AppLog.instance.deviceName}」· 设备号 #${_short(AppLog.instance.deviceId)} · 点这里改名',
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 14, color: TingColors.muted),
               ),

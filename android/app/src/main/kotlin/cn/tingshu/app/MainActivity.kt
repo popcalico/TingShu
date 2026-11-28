@@ -236,6 +236,15 @@ class MainActivity : AudioServiceActivity() {
                                     "model" to Build.MODEL,
                                     "manufacturer" to Build.MANUFACTURER,
                                     "sdk" to Build.VERSION.SDK_INT,
+                                    // 设备级标识：重装 App 也不会变，用来当稳定的设备号。
+                                    // 以前每次安装随机生成，结果同一台手机在日志里
+                                    // 变成好几台"陌生设备"。这里只取用，不做任何上传以外的用途。
+                                    "androidId" to runCatching {
+                                        android.provider.Settings.Secure.getString(
+                                            contentResolver,
+                                            android.provider.Settings.Secure.ANDROID_ID,
+                                        )
+                                    }.getOrNull().orEmpty(),
                                 )
                             )
                         } catch (e: Exception) {

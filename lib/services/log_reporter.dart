@@ -144,6 +144,8 @@ class LogReporter {
         '$base/report',
         data: jsonEncode({
           ...AppLog.instance.deviceInfo(),
+          // 老设备号交给服务器合并，避免同一台手机在列表里出现两次
+          'legacyIds': AppLog.instance.legacyIds,
           'sentAt': DateTime.now().millisecondsSinceEpoch,
           'entries': batch.map((e) => e.toJson()).toList(),
         }),
@@ -185,6 +187,34 @@ class LogReporter {
       final sp = await SharedPreferences.getInstance();
       await sp.setInt(_kLastSent, ms);
     } catch (_) {}
+  }
+
+  /// 改服务器上的设备显示名（手机上改名字也走这里，两边一致）
+  Future<bool> renameDevice(String deviceId, String name) async {
+    try {
+      final res = await _dio.post<dynamic>(
+        '$base/rename',
+        data: jsonEncode({'device': deviceId, 'name': name}),
+      );
+      final body = _asMap(res.data);
+      return res.statusCode == 200 && body != null && body['ok'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 删掉一台设备的全部日志（清掉重装/测试留下的多余设备）
+  Future<bool> deleteDevice(String deviceId) async {
+    try {
+      final res = await _dio.delete<dynamic>(
+        '$base/device',
+        queryParameters: {'device': deviceId},
+      );
+      final body = _asMap(res.data);
+      return res.statusCode == 200 && body != null && body['ok'] == true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// 服务器上都有哪些设备回传过

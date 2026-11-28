@@ -20,6 +20,7 @@ import '../services/recommend_catalog.dart';
 import '../services/update_service.dart';
 import '../widgets/common.dart';
 import 'add_page.dart';
+import 'catalog_page.dart';
 import 'log_page.dart';
 import 'nas_settings_page.dart';
 import 'quark_login_page.dart';
@@ -43,9 +44,9 @@ class _SettingsPageState extends State<SettingsPage> {
     _refreshCatalog();
   }
 
-  /// 标准推荐名录：本地有几条、什么时候更新的
+  /// 标准推荐名录：本地有几条、有没有未同步的修改
   int _catalogCount = 0;
-  DateTime? _catalogAt;
+  bool _catalogDirty = false;
 
   Future<void> _refreshCatalog() async {
     final cat = RecommendCatalog.instance;
@@ -53,16 +54,13 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!mounted) return;
     setState(() {
       _catalogCount = cat.count;
-      _catalogAt = cat.updatedAt;
+      _catalogDirty = cat.dirty;
     });
   }
 
   String get _catalogText {
-    if (_catalogCount == 0) return '还没下载';
-    final at = _catalogAt;
-    if (at == null) return '$_catalogCount 条';
-    // 只显示到"日"：BigRow 右侧宽度有限，带上时分会被省略号截掉
-    return '$_catalogCount 条 · ${at.month}月${at.day}日';
+    if (_catalogCount == 0) return '还没有名录';
+    return _catalogDirty ? '$_catalogCount 条 · 未同步' : '$_catalogCount 条';
   }
 
   /// 公共目录里那份备份：有没有、什么时候写的
@@ -415,9 +413,15 @@ class _SettingsPageState extends State<SettingsPage> {
                           title: '推荐名录',
                           icon: Icons.list_alt_rounded,
                           value: _catalogText,
-                          valueColor:
-                              _catalogCount > 0 ? TingColors.done : TingColors.warn,
-                          onTap: _updateCatalog,
+                          valueColor: _catalogDirty
+                              ? TingColors.warn
+                              : (_catalogCount > 0 ? TingColors.done : TingColors.warn),
+                          onTap: () async {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute(builder: (_) => const CatalogPage()),
+                            );
+                            await _refreshCatalog();
+                          },
                         ),
                         const SizedBox(height: 10),
                         BigRow(
@@ -727,15 +731,6 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _toast(String text) => showTip(context, text);
-
-  /// 手动更新推荐名录（家属在服务器上改了清单，想立刻生效时用）
-  Future<void> _updateCatalog() async {
-    _toast('正在更新名录…');
-    final ok = await RecommendCatalog.instance.refresh();
-    await _refreshCatalog();
-    if (!mounted) return;
-    _toast(ok ? '名录已更新：$_catalogCount 条' : '更新失败，先用着手上这份');
-  }
 
   // ---------- 书架备份 ----------
 

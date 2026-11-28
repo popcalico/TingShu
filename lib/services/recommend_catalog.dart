@@ -4,6 +4,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'log_reporter.dart';
+
 /// 名录里的一条推荐。
 ///
 /// 为什么是"书名 + 演员 + 关键词"而不是直接存 B 站视频 id：
@@ -67,6 +69,7 @@ class RecommendCatalog {
 
   static const _kItems = 'ts_rec_catalog';
   static const _kAt = 'ts_rec_catalog_at';
+  static const _kDirty = 'ts_rec_catalog_dirty';
 
   /// 多久去服务器看一眼。名录是人工维护的，一天两次足够。
   static const staleAfter = Duration(hours: 12);
@@ -80,6 +83,10 @@ class RecommendCatalog {
   DateTime? _updatedAt;
   bool _loaded = false;
   String? _lastError;
+
+  /// 手机上改过、还没同步到服务器
+  bool _dirty = false;
+  bool get dirty => _dirty;
 
   List<RecommendItem> get items => List.unmodifiable(_items);
   DateTime? get updatedAt => _updatedAt;
@@ -95,6 +102,16 @@ class RecommendCatalog {
     return DateTime.now().difference(at) > staleAfter;
   }
 
+  /// 测试用：把单例状态清干净（生产代码不调）
+  @visibleForTesting
+  void resetForTest() {
+    _items = const [];
+    _updatedAt = null;
+    _loaded = false;
+    _dirty = false;
+    _lastError = null;
+  }
+
   /// 先把本地存的那份读出来（不发网络请求，启动时用）
   Future<void> load() async {
     if (_loaded) return;
@@ -107,7 +124,8 @@ class RecommendCatalog {
       }
       final ms = sp.getInt(_kAt) ?? 0;
       if (ms > 0) _updatedAt = DateTime.fromMillisecondsSinceEpoch(ms);
-      debugPrint('[catalog] 本地名录 ${_items.length} 条');
+      _dirty = sp.getBool(_kDirty) ?? false;
+      debugPrint('[catalog] 本地名录 ${_items.length} 条${_dirty ? "（有未同步修改）" : ""}');
     } catch (e) {
       debugPrint('[catalog] 读本地名录失败：$e');
     }
@@ -139,12 +157,91 @@ class RecommendCatalog {
       _items = items;
       _updatedAt = DateTime.now();
       _lastError = null;
+      // 服务器这份就是最新的，本地的"未同步"标记作废
+      _dirty = false;
       await _save();
       debugPrint('[catalog] 更新成功，${items.length} 条');
       return true;
     } catch (e) {
       _lastError = '$e';
       debugPrint('[catalog] 更新失败：$e');
+      return false;
+    }
+  }
+
+  // ---------------- 手机上编辑 ----------------
+
+  /// 整份替换（导入/恢复用）
+  Future<void> replaceAll(List<RecommendItem> items) async {
+    _items = List.unmodifiable(items);
+    _dirty = true;
+    await _save();
+  }
+
+  Future<void> add(RecommendItem item) async {
+    _items = List.unmodifiable([..._items, item]);
+    _dirty = true;
+    await _save();
+  }
+
+  Future<void> updateAt(int index, RecommendItem item) async {
+    if (index < 0 || index >= _items.length) return;
+    final next = [..._items];
+    next[index] = item;
+    _items = List.unmodifiable(next);
+    _dirty = true;
+    await _save();
+  }
+
+  Future<void> removeAt(int index) async {
+    if (index < 0 || index >= _items.length) return;
+    final next = [..._items]..removeAt(index);
+    _items = List.unmodifiable(next);
+    _dirty = true;
+    await _save();
+  }
+
+  /// 上移/下移：名录是"按顺序推荐"，顺序就是优先级
+  Future<void> move(int from, int to) async {
+    if (from < 0 || from >= _items.length) return;
+    if (to < 0 || to >= _items.length) return;
+    if (from == to) return;
+    final next = [..._items];
+    final it = next.removeAt(from);
+    next.insert(to, it);
+    _items = List.unmodifiable(next);
+    _dirty = true;
+    await _save();
+  }
+
+  /// 把手机上的名录同步到服务器。
+  ///
+  /// 服务器会同时刷新静态文件（`/tingshu/recommend.json`），
+  /// 所以其它手机下次拉取拿到的就是这份。
+  Future<bool> push() async {
+    try {
+      final res = await _dio.put<dynamic>(
+        '${LogReporter.base}/catalog',
+        data: jsonEncode({'items': _items.map((e) => e.toJson()).toList()}),
+        options: Options(headers: {'X-TS-Token': LogReporter.token}),
+      );
+      final data = res.data;
+      final ok = res.statusCode == 200 &&
+          data is Map &&
+          data['ok'] == true;
+      if (!ok) {
+        _lastError = '服务器拒绝了（HTTP ${res.statusCode}）';
+        return false;
+      }
+      _dirty = false;
+      _updatedAt = DateTime.now();
+      _lastError = null;
+      await _save();
+      debugPrint('[catalog] 已同步到服务器，${_items.length} 条');
+      return true;
+    } catch (e) {
+      _lastError = '$e';
+      debugPrint('[catalog] 同步失败：$e');
       return false;
     }
   }
@@ -160,6 +257,7 @@ class RecommendCatalog {
         }),
       );
       await sp.setInt(_kAt, _updatedAt?.millisecondsSinceEpoch ?? 0);
+      await sp.setBool(_kDirty, _dirty);
     } catch (_) {}
   }
 

@@ -102,6 +102,10 @@ class AppLog {
   static final AppLog instance = AppLog._();
 
   static const _kDeviceId = 'ts_device_id';
+
+  /// 老版本用随机串当设备号，同一台手机重装一次就多一台"陌生设备"。
+  /// 换稳定号后把这些旧号记下来，上报时一起带给服务器做合并。
+  static const _kLegacyIds = 'ts_device_id_legacy';
   static const _kDeviceName = 'ts_device_name';
 
   /// 内存里留多少条给界面看
@@ -119,6 +123,10 @@ class AppLog {
 
   String _deviceId = '';
   String _deviceName = '';
+
+  /// 换稳定设备号之前的旧号（上报时交给服务器合并）
+  List<String> _legacyIds = const [];
+  List<String> get legacyIds => _legacyIds;
   String _model = '';
   String _manufacturer = '';
   int _sdk = 0;
@@ -154,11 +162,6 @@ class AppLog {
     if (_ready) return;
     try {
       final sp = await SharedPreferences.getInstance();
-      _deviceId = sp.getString(_kDeviceId) ?? '';
-      if (_deviceId.isEmpty) {
-        _deviceId = _newId();
-        await sp.setString(_kDeviceId, _deviceId);
-      }
       _deviceName = sp.getString(_kDeviceName) ?? '';
 
       // 版本与机型从原生拿：这里不引 device_info / package_info 两个新依赖，
@@ -171,6 +174,30 @@ class AppLog {
         _manufacturer = '${info['manufacturer'] ?? ''}';
         _sdk = (info['sdk'] as num?)?.toInt() ?? 0;
       }
+
+      // 设备号：优先用 ANDROID_ID 派生（重装不变），退化时用随机串。
+      final androidId = '${info?['androidId'] ?? ''}'.trim().toLowerCase();
+      final stored = sp.getString(_kDeviceId) ?? '';
+      final stable = androidId.length >= 8 ? 'a$androidId' : '';
+      if (stable.isNotEmpty) {
+        if (stored.isNotEmpty && stored != stable) {
+          // 旧号留着，上报时让服务器把它并到新号下面，
+          // 日志页上就不会出现"同一台手机两条记录"。
+          final legacy = (sp.getStringList(_kLegacyIds) ?? <String>[]).toList();
+          if (!legacy.contains(stored)) legacy.add(stored);
+          final keep = legacy.length > 5 ? legacy.sublist(legacy.length - 5) : legacy;
+          await sp.setStringList(_kLegacyIds, keep);
+        }
+        _deviceId = stable;
+        if (stored != stable) await sp.setString(_kDeviceId, stable);
+      } else {
+        _deviceId = stored;
+        if (_deviceId.isEmpty) {
+          _deviceId = _newId();
+          await sp.setString(_kDeviceId, _deviceId);
+        }
+      }
+      _legacyIds = sp.getStringList(_kLegacyIds) ?? const [];
 
       final base = await getApplicationSupportDirectory();
       _dir = Directory('${base.path}/app_logs');

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tingshu/services/recommend_catalog.dart';
 
 void main() {
@@ -61,6 +62,59 @@ void main() {
         '[{"title":"聊斋","author":"王玥波","keyword":"王玥波 聊斋 评书全集"}]',
       );
       expect(items.first.searchText, '王玥波 聊斋 评书全集');
+    });
+  });
+
+  group('名录编辑（手机上改）', () {
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      RecommendCatalog.instance.resetForTest();
+      await RecommendCatalog.instance.load();
+    });
+
+    test('添加后标记为未同步，并落盘', () async {
+      final cat = RecommendCatalog.instance;
+      await cat.add(const RecommendItem(title: '岳飞传', author: '刘兰芳'));
+      expect(cat.count, 1);
+      expect(cat.dirty, isTrue);
+
+      cat.resetForTest();
+      await cat.load();
+      expect(cat.count, 1, reason: '重启后本地修改还在');
+      expect(cat.dirty, isTrue);
+    });
+
+    test('修改、删除', () async {
+      final cat = RecommendCatalog.instance;
+      await cat.add(const RecommendItem(title: '岳飞传', author: '刘兰芳'));
+      await cat.updateAt(0, const RecommendItem(title: '杨家将', author: '刘兰芳'));
+      expect(cat.items.first.title, '杨家将');
+
+      await cat.removeAt(0);
+      expect(cat.items, isEmpty);
+      expect(cat.dirty, isTrue);
+    });
+
+    test('上移下移改变推荐优先级', () async {
+      final cat = RecommendCatalog.instance;
+      await cat.add(const RecommendItem(title: 'A'));
+      await cat.add(const RecommendItem(title: 'B'));
+      await cat.add(const RecommendItem(title: 'C'));
+
+      await cat.move(2, 0);
+      expect(cat.items.map((e) => e.title).toList(), ['C', 'A', 'B']);
+
+      await cat.move(0, 2);
+      expect(cat.items.map((e) => e.title).toList(), ['A', 'B', 'C']);
+    });
+
+    test('越界移动不会崩、也不改数据', () async {
+      final cat = RecommendCatalog.instance;
+      await cat.add(const RecommendItem(title: 'A'));
+      await cat.move(0, 5);
+      await cat.move(-1, 0);
+      expect(cat.items.length, 1);
+      expect(cat.items.first.title, 'A');
     });
   });
 }

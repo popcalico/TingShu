@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""听评书 设备日志收集服务。
+"""听评书 设备日志 + 推荐名录服务。
 
-只做四件事：
-    POST /report              设备上报（App 启动时调）
-    GET  /list                有哪些设备回传过
-    GET  /tail?device=&limit= 某台设备最近的日志
-    GET  /export?device=      整台设备的全量日志（纯文本，喂给 AI 分析）
+接口：
+    POST   /report              设备上报日志
+    GET    /list                有哪些设备回传过
+    GET    /tail?device=&limit= 某台设备最近的日志
+    GET    /export?device=      整台设备的全量日志（纯文本，喂给 AI 分析）
+    POST   /rename              改设备显示名 {"device": "...", "name": "爷爷的手机"}
+    DELETE /device?device=      删掉一台设备的全部日志
+    GET    /catalog             读推荐名录（和静态 recommend.json 同一份）
+    PUT    /catalog             写推荐名录 {"items": [...]}，同时刷新静态文件
 
 存储：<DATA>/<deviceId>/<YYYY-MM-DD>.jsonl，一天一个文件。
 每行是"日志条目 + 设备信息"，直接用 jq / pandas 就能分析。
@@ -26,6 +30,7 @@ nginx 反代： location /tingshu-log/ { proxy_pass http://127.0.0.1:8790/; }
 import json
 import os
 import re
+import shutil
 import time
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -36,6 +41,11 @@ DATA = os.environ.get('TS_LOG_DIR', '/opt/tingshu-log/data')
 PORT = int(os.environ.get('TS_LOG_PORT', '8790'))
 KEEP_DAYS = int(os.environ.get('TS_LOG_KEEP_DAYS', '30'))
 MAX_BODY = 8 * 1024 * 1024
+
+# 名录写到这里；同时镜像一份到 nginx 的静态目录，
+# 这样 App 既能从 /tingshu/recommend.json 拉，也能在这个服务上写。
+CATALOG = os.environ.get('TS_CATALOG_PATH', '/opt/tingshu-log/catalog.json')
+CATALOG_PUBLIC = os.environ.get('TS_CATALOG_PUBLIC', '/opt/tingshu/www/recommend.json')
 
 SAFE = re.compile(r'[^A-Za-z0-9_.-]')
 
@@ -71,6 +81,71 @@ def read_meta(device: str) -> dict:
             return json.load(f)
     except Exception:
         return {}
+
+
+def merge_device(old: str, new: str) -> int:
+    """把旧设备号的日志并到新设备号下，然后删掉旧目录。
+
+    用途：设备 ID 从"随机串"改成"基于 ANDROID_ID 的稳定串"之后，
+    同一台手机升级后 ID 会变——不合并的话，日志页上就多出一台"陌生设备"。
+    合并是幂等的：旧目录不在了就直接返回。
+    """
+    if not old or not new or old == new:
+        return 0
+    src = os.path.join(DATA, old)
+    dst = os.path.join(DATA, new)
+    if not os.path.isdir(src):
+        return 0
+    os.makedirs(dst, exist_ok=True)
+    moved = 0
+    for name in os.listdir(src):
+        if not name.endswith('.jsonl'):
+            continue
+        try:
+            with open(os.path.join(src, name), 'rb') as rf, \
+                    open(os.path.join(dst, name), 'ab') as wf:
+                shutil.copyfileobj(rf, wf)
+            moved += 1
+        except Exception as ex:
+            print('merge fail %s: %s' % (name, ex), flush=True)
+    shutil.rmtree(src, ignore_errors=True)
+    return moved
+
+
+def read_catalog() -> dict:
+    """优先读可写的那份，读不到再读静态镜像。"""
+    for p in (CATALOG, CATALOG_PUBLIC):
+        try:
+            with open(p, encoding='utf-8') as f:
+                doc = json.load(f)
+            if isinstance(doc, dict):
+                return doc
+            if isinstance(doc, list):
+                return {'version': 1, 'items': doc}
+        except Exception:
+            continue
+    return {'version': 1, 'items': []}
+
+
+def write_catalog(items) -> dict:
+    """写名录：可写文件 + 静态镜像各一份，App 拉哪个都一致。"""
+    doc = {
+        'version': 1,
+        'updatedAt': datetime.now().strftime('%Y-%m-%d %H:%M'),
+        'items': items,
+    }
+    for p in (CATALOG, CATALOG_PUBLIC):
+        try:
+            d = os.path.dirname(p)
+            if d:
+                os.makedirs(d, exist_ok=True)
+            tmp = p + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(doc, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, p)
+        except Exception as ex:
+            print('catalog write fail %s: %s' % (p, ex), flush=True)
+    return doc
 
 
 def iter_entries(device: str):
@@ -154,28 +229,58 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- 接口 ----------
 
-    def do_POST(self):
-        if urlparse(self.path).path != '/report':
-            return self._json(404, {'ok': False, 'error': 'not found'})
-        if not self._authed():
-            return self._json(401, {'ok': False, 'error': 'unauthorized'})
-
+    def _read_json(self):
         try:
             n = int(self.headers.get('Content-Length') or 0)
         except ValueError:
             n = 0
         if n <= 0 or n > MAX_BODY:
-            return self._json(400, {'ok': False, 'error': 'bad size'})
-
+            return None
         try:
-            payload = json.loads(self.rfile.read(n).decode('utf-8'))
+            return json.loads(self.rfile.read(n).decode('utf-8'))
         except Exception:
+            return None
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        if not self._authed():
+            return self._json(401, {'ok': False, 'error': 'unauthorized'})
+
+        if path == '/rename':
+            payload = self._read_json()
+            if not isinstance(payload, dict):
+                return self._json(400, {'ok': False, 'error': 'bad json'})
+            device = safe_id(payload.get('device'))
+            name = label(payload.get('name'), 40)
+            if not device:
+                return self._json(400, {'ok': False, 'error': 'bad device'})
+            meta = read_meta(device)
+            meta['deviceId'] = device
+            meta['deviceName'] = name
+            meta['renamedAt'] = int(time.time() * 1000)
+            write_meta(device, meta)
+            return self._json(200, {'ok': True, 'device': device, 'name': name})
+
+        if path != '/report':
+            return self._json(404, {'ok': False, 'error': 'not found'})
+
+        payload = self._read_json()
+        if not isinstance(payload, dict):
             return self._json(400, {'ok': False, 'error': 'bad json'})
 
         device = safe_id(payload.get('deviceId'))
         entries = payload.get('entries') or []
         if not isinstance(entries, list):
             return self._json(400, {'ok': False, 'error': 'bad entries'})
+
+        # 老版本用随机设备号；升级后同一台手机换成稳定号。
+        # App 会把这些旧号一起报上来，这里把旧号的日志并进新号，
+        # 日志页上就不会出现"同一台手机两条记录"。
+        legacy = payload.get('legacyIds') or []
+        merged = 0
+        if isinstance(legacy, list):
+            for old in legacy[:10]:
+                merged += merge_device(safe_id(old), device)
 
         meta = {
             'deviceId': device,
@@ -211,11 +316,68 @@ class Handler(BaseHTTPRequestHandler):
                 print('write fail: %s' % ex, flush=True)
 
         try:
+            # 服务器上改过的名字要保住：手机每次上报都会带自己的 deviceName
+            #（没改过就是型号），不特殊处理的话，改完第一次上报就被冲回去了。
+            old_meta = read_meta(device)
+            if old_meta.get('renamedAt'):
+                meta['deviceName'] = old_meta.get('deviceName') or meta['deviceName']
+                meta['renamedAt'] = old_meta['renamedAt']
             write_meta(device, meta)
         except Exception:
             pass
         prune_old()
-        return self._json(200, {'ok': True, 'saved': saved})
+        return self._json(200, {'ok': True, 'saved': saved, 'merged': merged})
+
+    def do_PUT(self):
+        path = urlparse(self.path).path
+        if not self._authed():
+            return self._json(401, {'ok': False, 'error': 'unauthorized'})
+        if path != '/catalog':
+            return self._json(404, {'ok': False, 'error': 'not found'})
+
+        payload = self._read_json()
+        if not isinstance(payload, dict):
+            return self._json(400, {'ok': False, 'error': 'bad json'})
+        items = payload.get('items')
+        if not isinstance(items, list):
+            return self._json(400, {'ok': False, 'error': 'items must be a list'})
+
+        # 只留认识的字段，顺便挡住"整份 HTML 被写进去"这类事故
+        clean = []
+        for it in items[:300]:
+            if not isinstance(it, dict):
+                continue
+            title = label(it.get('title'), 60).strip()
+            if not title:
+                continue
+            clean.append({
+                'title': title,
+                'author': label(it.get('author'), 30).strip(),
+                'keyword': label(it.get('keyword'), 80).strip(),
+                'note': label(it.get('note'), 60).strip(),
+            })
+        if not clean:
+            return self._json(400, {'ok': False, 'error': '名录不能为空'})
+
+        doc = write_catalog(clean)
+        print('catalog updated: %d items' % len(clean), flush=True)
+        return self._json(200, {'ok': True, 'count': len(clean), 'updatedAt': doc['updatedAt']})
+
+    def do_DELETE(self):
+        path = urlparse(self.path).path
+        if not self._authed():
+            return self._json(401, {'ok': False, 'error': 'unauthorized'})
+        if path != '/device':
+            return self._json(404, {'ok': False, 'error': 'not found'})
+        device = self._device_arg()
+        if not device:
+            return self._json(400, {'ok': False, 'error': 'bad device'})
+        d = os.path.join(DATA, device)
+        if not os.path.isdir(d):
+            return self._json(200, {'ok': True, 'removed': False})
+        shutil.rmtree(d, ignore_errors=True)
+        print('device removed: %s' % device, flush=True)
+        return self._json(200, {'ok': True, 'removed': True})
 
     def do_GET(self):
         path = urlparse(self.path).path
@@ -224,6 +386,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == '/list':
             return self._list()
+        if path == '/catalog':
+            return self._catalog_get()
         if path == '/tail':
             return self._tail()
         if path == '/export':
@@ -242,21 +406,26 @@ class Handler(BaseHTTPRequestHandler):
                 meta = read_meta(device)
                 count = 0
                 last = 0
+                # 一遍扫完：条数 + 最后一条的时间。
+                # 原来 lastAt 是"第一条"的时间（循环里 break 在开头），
+                # 列表里显示的"最后上报"其实是这台设备最早的一条，看着就乱。
                 for name in os.listdir(d):
                     if not name.endswith('.jsonl'):
                         continue
                     try:
                         with open(os.path.join(d, name), encoding='utf-8') as f:
-                            for _ in f:
+                            for line in f:
+                                if not line.strip():
+                                    continue
                                 count += 1
+                                try:
+                                    t = int(json.loads(line).get('t') or 0)
+                                except Exception:
+                                    continue
+                                if t > last:
+                                    last = t
                     except Exception:
                         pass
-                for e in iter_entries(device):
-                    try:
-                        last = max(last, int(e.get('t') or 0))
-                    except Exception:
-                        pass
-                    break
                 devices.append({
                     'deviceId': device,
                     'deviceName': meta.get('deviceName') or '',
@@ -268,7 +437,24 @@ class Handler(BaseHTTPRequestHandler):
                     'lastAt': last,
                     'count': count,
                 })
+        # 最近活跃的排前面：设备一多，谁是谁全靠这一列
+        devices.sort(key=lambda x: max(x.get('lastSeen') or 0, x.get('lastAt') or 0), reverse=True)
         return self._json(200, {'ok': True, 'devices': devices})
+
+    def _catalog_get(self):
+        doc = read_catalog()
+        items = doc.get('items') or []
+        try:
+            items = [x for x in items if isinstance(x, dict) and x.get('title')]
+        except Exception:
+            items = []
+        return self._json(200, {
+            'ok': True,
+            'version': doc.get('version') or 1,
+            'updatedAt': doc.get('updatedAt') or '',
+            'count': len(items),
+            'items': items,
+        })
 
     def _tail(self):
         device = self._device_arg()
