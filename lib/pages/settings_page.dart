@@ -16,6 +16,7 @@ import '../services/nas/nas_source.dart';
 import '../services/notify_permission.dart';
 import '../services/play_diagnose.dart';
 import '../services/quark/quark_api.dart';
+import '../services/recommend_catalog.dart';
 import '../services/update_service.dart';
 import '../widgets/common.dart';
 import 'add_page.dart';
@@ -39,6 +40,29 @@ class _SettingsPageState extends State<SettingsPage> {
     super.initState();
     _refreshPerms();
     _refreshBackup();
+    _refreshCatalog();
+  }
+
+  /// 标准推荐名录：本地有几条、什么时候更新的
+  int _catalogCount = 0;
+  DateTime? _catalogAt;
+
+  Future<void> _refreshCatalog() async {
+    final cat = RecommendCatalog.instance;
+    await cat.load();
+    if (!mounted) return;
+    setState(() {
+      _catalogCount = cat.count;
+      _catalogAt = cat.updatedAt;
+    });
+  }
+
+  String get _catalogText {
+    if (_catalogCount == 0) return '还没下载';
+    final at = _catalogAt;
+    if (at == null) return '$_catalogCount 条';
+    // 只显示到"日"：BigRow 右侧宽度有限，带上时分会被省略号截掉
+    return '$_catalogCount 条 · ${at.month}月${at.day}日';
   }
 
   /// 公共目录里那份备份：有没有、什么时候写的
@@ -388,6 +412,15 @@ class _SettingsPageState extends State<SettingsPage> {
                         const SizedBox(height: 22),
                         _section('调试（只在测试版显示）'),
                         BigRow(
+                          title: '推荐名录',
+                          icon: Icons.list_alt_rounded,
+                          value: _catalogText,
+                          valueColor:
+                              _catalogCount > 0 ? TingColors.done : TingColors.warn,
+                          onTap: _updateCatalog,
+                        ),
+                        const SizedBox(height: 10),
+                        BigRow(
                           title: '设备日志',
                           icon: Icons.receipt_long_rounded,
                           value: '看老人做了什么',
@@ -694,6 +727,15 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _toast(String text) => showTip(context, text);
+
+  /// 手动更新推荐名录（家属在服务器上改了清单，想立刻生效时用）
+  Future<void> _updateCatalog() async {
+    _toast('正在更新名录…');
+    final ok = await RecommendCatalog.instance.refresh();
+    await _refreshCatalog();
+    if (!mounted) return;
+    _toast(ok ? '名录已更新：$_catalogCount 条' : '更新失败，先用着手上这份');
+  }
 
   // ---------- 书架备份 ----------
 

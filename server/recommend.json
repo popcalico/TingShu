@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "updatedAt": "2026-11-28",
+  "note": "标准推荐名录。按顺序挑第一本没听过、并且能搜到完整回目的书。改这个文件即可调整推荐，不用发新版。",
+  "items": [
+    { "title": "白眉大侠", "author": "单田芳", "keyword": "评书 单田芳 白眉大侠", "note": "经典武侠，320 回" },
+    { "title": "隋唐演义", "author": "单田芳", "keyword": "评书 单田芳 隋唐演义", "note": "历史演义" },
+    { "title": "三国演义", "author": "袁阔成", "keyword": "评书 袁阔成 三国演义", "note": "袁阔成代表作，365 回" },
+    { "title": "岳飞传", "author": "刘兰芳", "keyword": "评书 刘兰芳 岳飞传", "note": "家喻户晓" },
+    { "title": "杨家将", "author": "刘兰芳", "keyword": "评书 刘兰芳 杨家将", "note": "忠烈故事" },
+    { "title": "水浒传", "author": "袁阔成", "keyword": "评书 袁阔成 水浒传", "note": "四大名著" },
+    { "title": "三侠五义", "author": "单田芳", "keyword": "评书 单田芳 三侠五义", "note": "包公案系列" },
+    { "title": "封神演义", "author": "袁阔成", "keyword": "评书 袁阔成 封神演义", "note": "神怪演义" },
+    { "title": "童林传", "author": "单田芳", "keyword": "评书 单田芳 童林传", "note": "长篇武侠" },
+    { "title": "乱世枭雄", "author": "单田芳", "keyword": "评书 单田芳 乱世枭雄", "note": "民国题材" },
+    { "title": "百年风云", "author": "单田芳", "keyword": "评书 单田芳 百年风云", "note": "近代史" },
+    { "title": "大明英烈", "author": "单田芳", "keyword": "评书 单田芳 大明英烈", "note": "明初故事" },
+    { "title": "薛家将", "author": "单田芳", "keyword": "评书 单田芳 薛家将", "note": "家将系列" },
+    { "title": "刘秀传", "author": "田连元", "keyword": "评书 田连元 刘秀传", "note": "东汉开国" },
+    { "title": "西楚霸王", "author": "袁阔成", "keyword": "评书 袁阔成 西楚霸王", "note": "楚汉相争" },
+    { "title": "东汉演义", "author": "连丽如", "keyword": "评书 连丽如 东汉演义", "note": "连派代表" },
+    { "title": "呼家将", "author": "刘兰芳", "keyword": "评书 刘兰芳 呼家将", "note": "家将系列" },
+    { "title": "三侠剑", "author": "孙一", "keyword": "评书 孙一 三侠剑", "note": "短打武侠" },
+    { "title": "聊斋", "author": "王玥波", "keyword": "评书 王玥波 聊斋", "note": "志怪短篇" },
+    { "title": "大明剑侠", "author": "张少佐", "keyword": "评书 张少佐 大明剑侠", "note": "武侠长篇" },
+    { "title": "燕王扫北", "author": "单田芳", "keyword": "评书 单田芳 燕王扫北", "note": "明朝故事" },
+    { "title": "平原枪声", "author": "单田芳", "keyword": "评书 单田芳 平原枪声", "note": "抗战题材" }
+  ]
+}

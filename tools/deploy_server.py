@@ -88,6 +88,13 @@ def main():
         sftp.put(os.path.join(ROOT, "server", name), f"{REMOTE}/{name}")
     print(f"[up] docker-compose.yml / nginx.conf")
 
+    # 推荐名录：两条线共用一份。改了 server/recommend.json 就会随发布一起更新，
+    # App 点"推荐一本"时自己拉，不用发版。
+    catalog_local = os.path.join(ROOT, "server", "recommend.json")
+    if os.path.exists(catalog_local):
+        sftp.put(catalog_local, f"{REMOTE}/www/recommend.json")
+        print("[up] www/recommend.json")
+
     size = os.path.getsize(apk_local)
     print(f"[up] {apk_name} ({size/1048576:.1f}MB) → 通道 {tag}，请稍候…")
     sftp.put(apk_local, f"{REMOTE}/www/{apk_name}")

@@ -12,6 +12,7 @@ import '../services/bili_source.dart';
 import '../services/cache/cache_engine.dart';
 import '../services/history.dart';
 import '../services/library.dart';
+import '../services/log_reporter.dart';
 import '../services/nas/nas_source.dart';
 import '../services/quark/quark_api.dart';
 import '../services/quark/quark_source.dart';
@@ -396,6 +397,10 @@ class TingPlayer extends ChangeNotifier {
         chapterTitle: ch.numbered,
         totalChapters: b.chapters.length,
       ));
+
+      // 每次开播后不久把这段日志推上去：老人可能听十几分钟就把手机锁屏放兜里，
+      // 之后进程被冻结，这一段就再也发不出去。
+      LogReporter.instance.reportSoon(delay: const Duration(seconds: 6));
     } on QuarkException catch (e) {
       if (token != _openToken) return;
       _state = TingState.error;

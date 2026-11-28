@@ -19,6 +19,7 @@ import 'services/history.dart';
 import 'services/library.dart';
 import 'services/nas/nas_source.dart';
 import 'services/quark/quark_api.dart';
+import 'services/recommend_catalog.dart';
 import 'services/update_service.dart';
 
 Future<void> main() async {
@@ -43,12 +44,21 @@ Future<void> main() async {
   final handler = await _initAudioService();
   runApp(AudioServiceWidget(child: TingApp(audioHandler: handler)));
 
-  // 启动后 4 秒把上次没发出去的日志推上去。
-  // 放延迟是为了不和启动抢网络/CPU——老人开机就想听书，不能被上报拖慢。
-  unawaited(Future<void>.delayed(const Duration(seconds: 4), () async {
-    final ok = await LogReporter.instance.reportNow();
-    AppLog.instance.event('log.report', ok ? '启动上报完成' : '启动上报未成功');
-  }));
+  // 日志上报：不再"只在启动发一次"。
+  //
+  // 老人白天听一整天，手机可能在晚上被系统杀掉——只在启动时发，
+  // 这一整天的记录就一条都上不去。现在三个触发点叠加：
+  //   1. 启动后 4 秒发一次（不和启动抢网络）
+  //   2. App 活着时每 3 分钟看一眼（播放时引擎是活的，后台也在跑）
+  //   3. 出错、回前台、开始播放时额外催一次
+  LogReporter.instance.startAuto();
+  AppLog.instance.onErrorLogged = () {
+    LogReporter.instance.reportSoon(delay: const Duration(seconds: 8));
+  };
+  LogReporter.instance.reportSoon(delay: const Duration(seconds: 4));
+
+  // 推荐名录先在后台更新一份，点"推荐一本"时就是现成的
+  unawaited(RecommendCatalog.instance.ensureFresh());
 }
 
 /// 把崩溃记进日志。老人手机上出问题，光看"闪退了"没法定位，
@@ -127,12 +137,23 @@ class TingApp extends StatelessWidget {
       theme: buildTingTheme(),
       home: const BootPage(),
       builder: (context, child) {
-        // 字号本身已经放大过，若系统再放大到 2 倍会把布局撑坏，
-        // 这里把系统放大倍数限制在 1.25 以内
+        // **忽略系统的字体放大**。
+        //
+        // 以前是把系统倍数限制在 1.25 倍，实测在老人机上不行：
+        // 系统字体调到"特大"时，21sp 正文被放大到 26sp，卡片高度没变，
+        // 结果几乎每个字都折成两行——"全部书架"竖着排、"第 12 回"断成两截，
+        // 可读性反而比标准字号更差。
+        //
+        // App 自己的字号（正文 21 / 标题 26 / 大标题 34）已经是按老人视力调过的，
+        // 版面也是照这个尺寸排的。所以这里直接把系统倍数吃掉，保证：
+        // 文字始终是设计时的一行，不会因为系统设置而错位。
+        //
+        // 代价：确实需要更大字的人无法再往上调。如果以后要做，
+        // 应该做成 App 内的"字体：标准 / 大"三档，同时配套调整行高与卡片高度，
+        // 而不是放任系统倍率把版式撑破。
         final mq = MediaQuery.of(context);
-        final scale = mq.textScaler.scale(1.0).clamp(1.0, 1.25);
         return MediaQuery(
-          data: mq.copyWith(textScaler: TextScaler.linear(scale)),
+          data: mq.copyWith(textScaler: TextScaler.noScaling),
           child: child ?? const SizedBox.shrink(),
         );
       },
@@ -183,6 +204,12 @@ class _BootPageState extends State<BootPage> with WidgetsBindingObserver {
       // 退到后台顺手把书架存一份到公共目录：进程随时可能被系统杀掉，
       // 这就是"最后一次可靠落盘"。
       unawaited(BackupService.instance.saveNow());
+      // 退后台前把日志推一次：很多 ROM 会在锁屏几分钟后冻结进程，
+      // 冻结之后就再也发不出去了。这一次是"最后的窗口"。
+      unawaited(LogReporter.instance.reportNow());
+    } else if (state == AppLifecycleState.resumed) {
+      // 回到前台：解锁/切回来时顺手补发（可能刚有网、或刚从冻结里醒来）
+      LogReporter.instance.reportSoon(delay: const Duration(seconds: 5));
     }
   }
 

@@ -6,6 +6,7 @@ import '../core/theme/ting_theme.dart';
 import '../pages/add_page.dart';
 import '../pages/player_page.dart';
 import '../player/ting_player.dart';
+import '../services/app_log.dart';
 import '../services/library.dart';
 import '../services/recommend.dart';
 
@@ -53,6 +54,12 @@ Future<void> startRecommend(BuildContext context) async {
 
   // 入库——不然首页找不到它，进度也没地方存
   await Library.instance.put(pick.book);
+  // 记一条：推荐到底从哪儿来的（名录 / 书架 / 兜底搜索），
+  // 以后翻日志就能看出"最近推的书是不是都来自名录"。
+  AppLog.instance.event('recommend.pick', '推荐了《${pick.book.title}》', data: {
+    'reason': pick.reason,
+    'from': pick.fromLibrary ? 'shelf' : 'online',
+  });
   // 不 await：第一次要下载，等它会让按钮"点了没反应"
   unawaited(TingPlayer.instance.open(pick.book, pick.startIndex, positionMs: 0));
   nav.push(MaterialPageRoute(builder: (_) => const PlayerPage()));

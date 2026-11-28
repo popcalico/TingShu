@@ -107,8 +107,11 @@ class AppLog {
   /// 内存里留多少条给界面看
   static const _memLimit = 400;
 
-  /// 本地保留天数
-  static const _keepDays = 7;
+  /// 本地保留天数。
+  ///
+  /// 从 7 天加到 14 天：老人的手机可能一连几天没有 WiFi，也可能被系统
+  /// 限制后台、几天没成功上报一次。7 天太紧，日志会被"还没发出去就删了"。
+  static const _keepDays = 14;
 
   Directory? _dir;
   bool _ready = false;
@@ -137,6 +140,14 @@ class AppLog {
 
   final List<LogEntry> _mem = <LogEntry>[];
   List<LogEntry> get mem => List.unmodifiable(_mem);
+
+  /// 最后一条日志的时间（毫秒）。上报器用它判断"有没有新东西要发"，
+  /// 没新日志就不必去读磁盘、更不必发请求。
+  int _lastEventMs = 0;
+  int get lastEventMs => _lastEventMs;
+
+  /// 记了错误后通知外面（上报器挂在上面，出错能尽快回传，而不是等下一次启动）。
+  void Function()? onErrorLogged;
 
   /// 启动时调用一次。失败不影响启动。
   Future<void> init() async {
@@ -230,6 +241,7 @@ class AppLog {
   }
 
   void _add(LogEntry e) {
+    _lastEventMs = e.at.millisecondsSinceEpoch;
     _mem.add(e);
     if (_mem.length > _memLimit) {
       _mem.removeRange(0, _mem.length - _memLimit + 50);
@@ -237,6 +249,14 @@ class AppLog {
     unawaited(_append(e));
     // 界面（日志页）随时可能开着
     _notify();
+
+    // 出错了就尽快回传一次。老人手机上的问题，等下次启动才可能看到，
+    // 往往已经"又好了"，那条关键栈就白丢了。
+    if (e.level == LogLevel.error) {
+      try {
+        onErrorLogged?.call();
+      } catch (_) {}
+    }
   }
 
   final _listeners = <void Function()>[];

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -63,21 +64,67 @@ class LogReporter {
   DateTime? _lastOkAt;
   int _lastCount = 0;
 
+  /// 自动上报：App 活着就每 3 分钟看一眼有没有新日志。
+  ///
+  /// 老人不会主动点"上传"，手机也可能随时被系统杀掉。原来只在启动时发一次，
+  /// 结果"白天听了一整天，晚上被杀掉"这一整天的记录就一条都没上去。
+  /// 现在：播放时 Flutter 引擎是活的（前台服务），定时器照样跑，日志边产生边回传。
+  Timer? _autoTimer;
+  Timer? _soonTimer;
+  bool _busy = false;
+  DateTime? _lastAttemptAt;
+
   String? get lastError => _lastError;
   DateTime? get lastOkAt => _lastOkAt;
+  DateTime? get lastAttemptAt => _lastAttemptAt;
   int get lastCount => _lastCount;
+
+  /// 启动时调一次（幂等）
+  void startAuto() {
+    if (_autoTimer != null) return;
+    _autoTimer = Timer.periodic(const Duration(minutes: 3), (_) {
+      unawaited(_tick());
+    });
+  }
+
+  Future<void> _tick() async {
+    if (_busy) return;
+    try {
+      await AppLog.instance.init();
+      final cursor = await _readCursor();
+      // 没有新日志就什么都不做——不读盘、不发请求，省电
+      if (AppLog.instance.lastEventMs <= cursor) return;
+      await reportNow();
+    } catch (_) {}
+  }
+
+  /// 尽快发一次（延时一点点，等这一批日志落盘）。
+  ///
+  /// 连续触发时只保留最后一次：启动、回前台、开始播放、报错可能挨着发生，
+  /// 没必要同时发四遍。
+  void reportSoon({Duration delay = const Duration(seconds: 3)}) {
+    _soonTimer?.cancel();
+    _soonTimer = Timer(delay, () {
+      unawaited(reportNow());
+    });
+  }
 
   /// 把本地未上报的日志推到服务器。
   ///
   /// 返回 true 表示服务器收下了（游标已前移）。
   /// 任何失败都吞掉——日志上报不该影响用户。
   Future<bool> reportNow({int maxEntries = 800}) async {
+    if (_busy) return false;
+    _busy = true;
+    _lastAttemptAt = DateTime.now();
     try {
       await AppLog.instance.init();
       if (!AppLog.instance.ready) return false;
 
       final since = await _readCursor();
-      final all = await AppLog.instance.readDays(3);
+      // 读 7 天：本地留 14 天，但正常不会积这么久；
+      // 真积压了也分批发，不会一个请求几 MB 传上去。
+      final all = await AppLog.instance.readDays(7);
       final pending = all
           .where((e) => e.at.millisecondsSinceEpoch > since)
           .toList()
@@ -88,9 +135,10 @@ class LogReporter {
         return true;
       }
 
-      final batch = pending.length > maxEntries
-          ? pending.sublist(pending.length - maxEntries)
-          : pending;
+      // **从最老的开始发**。
+      // 原来取的是最后 800 条，游标一跳，中间那段就永远发不出去了——
+      // 积压一次就等于丢掉几天的记录。
+      final batch = pending.take(maxEntries).toList();
 
       final res = await _dio.post<dynamic>(
         '$base/report',
@@ -106,6 +154,8 @@ class LogReporter {
         _lastOkAt = DateTime.now();
         _lastError = null;
         _lastCount = batch.length;
+        // 还有积压就接着发下一批（别等 3 分钟后的定时器）
+        if (pending.length > batch.length) reportSoon(delay: const Duration(seconds: 2));
         return true;
       }
       _lastError = _explain(res.statusCode, body);
@@ -113,6 +163,8 @@ class LogReporter {
     } catch (e) {
       _lastError = '$e';
       return false;
+    } finally {
+      _busy = false;
     }
   }
 

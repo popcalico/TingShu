@@ -3,6 +3,7 @@ import 'bili_source.dart';
 import 'cache/cache_engine.dart';
 import 'library.dart';
 import 'nas/scanner.dart';
+import 'recommend_catalog.dart';
 import 'title_key.dart';
 
 /// "推荐一本"的结果。
@@ -138,6 +139,102 @@ class RecommendService {
       // 初始化失败也继续：search 内部还有一次机会
     }
 
+    // 1) 先按**标准推荐名录**找。
+    //    名录是人工挑过的书单，放在服务器上，随时能改、不用发版。
+    //    以前直接按"播放量最高的评书"搜，好坏全看当天谁刷得多，
+    //    出现过推《XX 故事会》《单口相声》的情况。
+    onStep?.call('正在看推荐名录…');
+    final curated = await _pickFromCatalog(bili, onStep: onStep);
+    if (curated != null) return curated;
+
+    // 2) 名录里都听过了（或者一台都搜不到）→ 退回按演员扫播放量，
+    //    至少还能推一本新的，不能因为名录用尽就"推荐不出来"。
+    return _pickByKeywords(bili, onStep: onStep);
+  }
+
+  /// 按名录顺序挑一本没听过的、能放出来的。
+  Future<RecommendPick?> _pickFromCatalog(
+    BiliSource bili, {
+    void Function(String step)? onStep,
+  }) async {
+    final catalog = RecommendCatalog.instance;
+    try {
+      await catalog.ensureFresh();
+    } catch (_) {}
+
+    final items = catalog.items;
+    if (items.isEmpty) return null;
+
+    final lib = Library.instance;
+    final heard = lib.heardKeys.toList();
+    final onShelf = lib.shelf.map((e) => e.book.title).toList();
+
+    // 一条要搜一次网，试太多老人等不起；6 条足够覆盖"前面几本都听过了"
+    var tried = 0;
+    for (final item in items) {
+      if (heard.any((h) => TitleKey.same(h, item.title))) continue;
+      if (TitleKey.anySame(onShelf, item.title)) continue;
+      if (tried >= 6) break;
+
+      tried++;
+      onStep?.call('正在找《${item.title}》…');
+
+      List<TingBook> list;
+      try {
+        list = await bili.search(item.searchText, order: 'click');
+      } catch (_) {
+        continue;
+      }
+
+      // 名字对得上的排前面：B 站结果里常混着"XX 全集""XX 合集"，
+      // 那些也未必是错，但先用真正这部书的名字去试。
+      final exact = <TingBook>[];
+      final loose = <TingBook>[];
+      for (final b in list) {
+        if (b.title.isEmpty) continue;
+        if (_isNot(b.title) || _isNot(b.author)) continue;
+        if (TitleKey.same(item.title, b.title)) {
+          exact.add(b);
+        } else {
+          loose.add(b);
+        }
+      }
+      final ordered = [...exact, ...loose];
+
+      for (final b in ordered.take(4)) {
+        try {
+          final full = await bili.detail(b);
+          if (full.chapters.isEmpty) continue;
+
+          final text = '${full.title} ${full.author} '
+              '${full.chapters.take(3).map((c) => c.title).join(' ')}';
+          if (_isNot(text)) continue;
+
+          final longSingle =
+              full.chapters.length <= 2 && full.chapters.first.durationSec >= 15 * 60;
+          if (full.chapters.length < 3 && !longSingle) continue;
+
+          return RecommendPick(
+            book: full.copyWith(title: TitleKey.display(full.title)),
+            startIndex: 0,
+            fromLibrary: false,
+            reason: item.author.isEmpty
+                ? '推荐名录 · ${item.title}'
+                : '推荐名录 · ${item.author}《${item.title}》',
+          );
+        } catch (_) {
+          continue;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// 兜底：按演员名多路搜，再按播放量挑。
+  Future<RecommendPick?> _pickByKeywords(
+    BiliSource bili, {
+    void Function(String step)? onStep,
+  }) async {
     final lib = Library.instance;
     final heard = lib.heardKeys.toList();
     final onShelf = lib.shelf.map((e) => e.book.title).toList();
