@@ -113,7 +113,7 @@ lib/
 ├── models/       TingBook / TingChapter / TingSource
 └── widgets/      TingBar、BigRow、CoverBox 等适老化组件
 android/          MainActivity（通知 / 权限 / 装包 / 备份通道）、QuarkLoginActivity
-docs/             工作日志、技术决策、故障排查、待办
+docs/             完整更新日志（CHANGELOG）、工作日志、技术决策、故障排查、待办
 test/             77 个单元测试
 tools/            发布、部署、NAS 诊断脚本
 server/           更新服务器配置示例（Docker + nginx）
