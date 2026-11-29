@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/network/guard_interceptor.dart';
+
 /// 夸克网盘文件条目。
 class QuarkFile {
   final String fid;
@@ -74,7 +76,7 @@ class QuarkApi {
       responseType: ResponseType.json,
       validateStatus: (_) => true,
     ),
-  );
+  )..interceptors.add(const NetGuardInterceptor(name: 'quark'));
 
   String _cookie = '';
 

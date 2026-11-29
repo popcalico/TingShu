@@ -45,6 +45,10 @@ class _SettingsPageState extends State<SettingsPage> {
     _refreshCatalog();
     // 网络类型变化时刷新"当前网络"那行字（Wi-Fi ↔ 移动数据）
     NetworkGuard.instance.addListener(_onNetChanged);
+    // 进来先问一次系统，别把启动时的旧值显示给人看
+    unawaited(NetworkGuard.instance.ensureFresh(force: true).then((_) {
+      if (mounted) setState(() {});
+    }));
   }
 
   void _onNetChanged() {
@@ -64,6 +68,23 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!mounted) return;
     setState(() {});
     showTip(context, next ? '已开启：移动数据下不再联网下载' : '已关闭：移动数据也会联网，注意流量');
+  }
+
+  /// 手动重新问一次系统网络类型。
+  ///
+  /// 存在的理由：真机上"到底认成什么网络"只有手机知道，
+  /// 家属在电话里说不清，点一下就能看到，还能留在日志里。
+  Future<void> _checkNetwork() async {
+    final g = NetworkGuard.instance;
+    await g.ensureFresh(force: true);
+    if (!mounted) return;
+    setState(() {});
+    g.logDecision('手动检测');
+    showTip(
+      context,
+      '现在：${g.label}${g.metered ? "（计费）" : ""}，'
+      '按设置${g.blocked ? "不联网" : "可以联网"}',
+    );
   }
 
   /// 标准推荐名录：本地有几条、有没有未同步的修改
@@ -315,6 +336,28 @@ class _SettingsPageState extends State<SettingsPage> {
                               : '关闭后：移动数据也会联网播放、缓存和更新，请注意流量。\n'
                                   '当前网络：${NetworkGuard.instance.label}',
                           style: const TextStyle(fontSize: 15, height: 1.55, color: TingColors.muted),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      BigRow(
+                        title: '网络检测',
+                        icon: Icons.network_check_rounded,
+                        value: NetworkGuard.instance.blocked ? '现在不联网' : '允许联网',
+                        valueColor: NetworkGuard.instance.blocked
+                            ? TingColors.warn
+                            : TingColors.done,
+                        onTap: _checkNetwork,
+                      ),
+                      const SizedBox(height: 6),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Text(
+                          // 家属远程排查时，让老人念这一行就行
+                          '类型 ${NetworkGuard.instance.kind.code}'
+                          ' · 计费 ${NetworkGuard.instance.metered ? "是" : "否"}'
+                          ' · 开关 ${lib.wifiOnly ? "开" : "关"}'
+                          '${NetworkGuard.instance.effectiveKind != NetworkGuard.instance.kind ? " · 判定用 ${NetworkGuard.instance.effectiveKind.code}" : ""}',
+                          style: const TextStyle(fontSize: 14, height: 1.5, color: TingColors.muted),
                         ),
                       ),
                       const SizedBox(height: 22),

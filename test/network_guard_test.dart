@@ -87,4 +87,40 @@ void main() {
       expect(NetKind.parse(null), NetKind.unknown);
     });
   });
+
+  group('判不出来时不能当成 WiFi 放行', () {
+    // 2026-11-29 真机 bug：华为上"移动数据下照样能播"。
+    // 根因之一是读不到类型时按 unknown 处理，而 unknown 是放行的。
+    // 现在的规则：用上次确认过的类型兜底。
+    test('这次读失败 → 用上次确认的移动数据，照样拦', () {
+      final eff = NetworkGuard.resolveKind(NetKind.unknown, NetKind.mobile);
+      expect(eff, NetKind.mobile);
+      expect(
+        NetworkGuard.blockedByPolicy(wifiOnly: true, kind: eff, metered: true),
+        isTrue,
+      );
+    });
+
+    test('这次读失败 → 上次确认是 WiFi，放行（不做过头）', () {
+      final eff = NetworkGuard.resolveKind(NetKind.unknown, NetKind.wifi);
+      expect(eff, NetKind.wifi);
+      expect(
+        NetworkGuard.blockedByPolicy(wifiOnly: true, kind: eff, metered: false),
+        isFalse,
+      );
+    });
+
+    test('读得到类型时不用兜底', () {
+      expect(NetworkGuard.resolveKind(NetKind.wifi, NetKind.mobile), NetKind.wifi);
+      expect(NetworkGuard.resolveKind(NetKind.mobile, NetKind.wifi), NetKind.mobile);
+      expect(NetworkGuard.resolveKind(NetKind.none, NetKind.mobile), NetKind.none);
+    });
+
+    test('从没确认过（冷启动）→ 还是 unknown，等问系统', () {
+      expect(
+        NetworkGuard.resolveKind(NetKind.unknown, NetKind.unknown),
+        NetKind.unknown,
+      );
+    });
+  });
 }

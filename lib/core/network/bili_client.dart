@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api_config.dart';
 import 'cookie_jar.dart';
+import 'guard_interceptor.dart';
 import 'wbi_signer.dart';
 
 class BiliApiException implements Exception {
@@ -49,6 +50,8 @@ class BiliClient {
         responseType: ResponseType.json,
       ),
     );
+    // 第一层就卡联网策略：B 站所有接口都走这里，忘了判断也漏不出去
+    _dio.interceptors.add(const NetGuardInterceptor(name: 'bili'));
     _dio.interceptors.add(
       QueuedInterceptorsWrapper(
         onRequest: (options, handler) {

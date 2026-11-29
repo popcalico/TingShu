@@ -327,6 +327,19 @@ class TingPlayer extends ChangeNotifier {
 
   // ---- 内部 ----
 
+  /// 开播前重新问一次系统网络类型（缓存超过 5 秒就重问）。
+  ///
+  /// 不能只信启动时那一次：EventChannel 在部分机型（华为/荣耀省电策略下）
+  /// 切换网络不一定推事件，拿着旧的"wifi"判断就是 2026-11-29 那个
+  /// "流量下照样能播"的 bug。判定依据顺便写进日志，事后能查是谁放行的。
+  Future<bool> _blockedNow() async {
+    final g = NetworkGuard.instance;
+    await g.ensureFresh();
+    final blocked = g.blocked;
+    g.logDecision(blocked ? '播放被拦' : '播放前检查');
+    return blocked;
+  }
+
   Future<void> _playCurrent({int positionMs = 0}) async {
     final b = book;
     if (b == null || b.chapters.isEmpty) return;
@@ -347,7 +360,7 @@ class TingPlayer extends ChangeNotifier {
       final cachedPath = _cache.cachedPath(b.source, b.id, ch.key);
       if (cachedPath != null) {
         await _mp.open(Media(cachedPath), play: false);
-      } else if (NetworkGuard.instance.blocked) {
+      } else if (await _blockedNow()) {
         // 没缓存 + 当前是移动数据 + 开了"只用 WiFi"：
         // 不取直链、不流播，直接告诉老人该连 WiFi 了。
         // 已经缓存过的回目在上面就走掉了，移动数据下照样能听。
@@ -356,7 +369,16 @@ class TingPlayer extends ChangeNotifier {
             '设置里关闭了"只用 WiFi"才会用流量播放。';
         notifyListeners();
         _pushState(force: true);
-        AppLog.instance.warn('net.blocked', '移动数据下跳过播放《${b.title}》${ch.numbered}');
+        AppLog.instance.warn(
+          'net.blocked',
+          '移动数据下跳过播放《${b.title}》${ch.numbered}',
+          data: {
+            'type': NetworkGuard.instance.kind.code,
+            'eff': NetworkGuard.instance.effectiveKind.code,
+            'metered': NetworkGuard.instance.metered,
+            'wifiOnly': Library.instance.wifiOnly,
+          },
+        );
         return;
       } else {
         // 没存过：拿到直链立刻开播，边听边把整回存到本地。
@@ -399,6 +421,10 @@ class TingPlayer extends ChangeNotifier {
         'src': b.source.id,
         'ch': _index + 1,
         'total': b.chapters.length,
+        // 本地缓存还是走网络：老人说"没拦住"时，先看这一项
+        'cache': cachedPath != null ? 'yes' : 'no',
+        'net': NetworkGuard.instance.kind.code,
+        'wifiOnly': Library.instance.wifiOnly,
       });
 
       // 真正出声了才记历史。点了却没放出来的（403、链接过期）不该占一条，

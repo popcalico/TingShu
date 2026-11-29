@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/network/guard_interceptor.dart';
 import 'log_reporter.dart';
 
 /// 名录里的一条推荐。
@@ -77,7 +78,7 @@ class RecommendCatalog {
   final Dio _dio = Dio(BaseOptions(
     connectTimeout: const Duration(seconds: 8),
     receiveTimeout: const Duration(seconds: 12),
-  ));
+  ))..interceptors.add(const NetGuardInterceptor(name: 'catalog'));
 
   List<RecommendItem> _items = const [];
   DateTime? _updatedAt;

@@ -487,29 +487,57 @@ class MainActivity : AudioServiceActivity() {
     private fun connectivity(): ConnectivityManager =
         getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
-    /// 返回 {type, metered}：type 是 wifi/mobile/none/other。
+    /// 返回 {type, metered, notMetered, vpn}：type 是 wifi/mobile/none/other/unknown。
     ///
     /// 为什么不用 ping 判断：移动数据一样能通，判断"是不是 WiFi"只能问系统。
-    /// VPN 打开时 capabilities 可能只报 VPN，所以再带上 metered 让 Dart 侧兜底。
+    /// VPN 打开时 capabilities 可能只报 VPN，所以再带上 metered/notMetered 让 Dart 兜底。
+    ///
+    /// 注意 `caps == null` 时**必须报 unknown**，不能报 none：
+    /// 报 none 会让 Dart 侧当成"没网、不用拦"直接放行，
+    /// 而真相是"这次没读到"，2026-11-29 真机上流量下照样能播就是这个口子。
     private fun currentNetwork(): Map<String, Any> {
         return try {
             val cm = connectivity()
-            val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
-            val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true ||
-                caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true
-            val cell = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+            val active = cm.activeNetwork
+            if (active == null) {
+                return mapOf(
+                    "type" to "none",
+                    "metered" to false,
+                    "notMetered" to false,
+                    "vpn" to false,
+                )
+            }
+            val caps = cm.getNetworkCapabilities(active)
+                ?: return mapOf(
+                    "type" to "unknown",
+                    "metered" to true,
+                    "notMetered" to false,
+                    "vpn" to false,
+                )
+            val wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            val cell = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+            val vpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            val notMetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
             val type = when {
                 wifi -> "wifi"
                 cell -> "mobile"
-                caps == null -> "none"
                 else -> "other"
             }
             mapOf(
                 "type" to type,
-                "metered" to (cm.isActiveNetworkMetered || cell),
+                // 系统能力位 + 移动传输，两个信号取"更保守"的那个
+                "metered" to (!notMetered || cm.isActiveNetworkMetered || cell),
+                "notMetered" to notMetered,
+                "vpn" to vpn,
             )
         } catch (_: Exception) {
-            mapOf("type" to "unknown", "metered" to false)
+            mapOf(
+                "type" to "unknown",
+                "metered" to true,
+                "notMetered" to false,
+                "vpn" to false,
+            )
         }
     }
 

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/network/guard_interceptor.dart';
 import 'app_log.dart';
 import 'network_guard.dart';
 
@@ -58,7 +59,7 @@ class LogReporter {
     receiveTimeout: const Duration(seconds: 25),
     headers: {'X-TS-Token': token},
     validateStatus: (s) => s != null && s < 500,
-  ));
+  ))..interceptors.add(const NetGuardInterceptor(name: 'log'));
 
   int? _cursor;
   String? _lastError;

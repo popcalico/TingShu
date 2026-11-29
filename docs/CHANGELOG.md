@@ -14,14 +14,14 @@
 | 项 | 值 |
 |---|---|
 | 标准线 stable | **1.1.28（versionCode 32）** |
-| 测试线 beta | **1.1.31（versionCode 35）** |
+| 测试线 beta | **1.1.32（versionCode 36）** |
 | 包名 / 签名 | `cn.tingshu.app` / `CN=TingShu`（`android/app/tingshu-release.jks`） |
 | 仓库 | https://github.com/popcalico/TingShu （public） |
 | 工程根 | `E:\pingshu\src`（git 仓库）；`E:\pingshu\安装包` 归档；`E:\pingshu\签名备份` |
 | 更新服务器 | https://ali.popcalico.top/tingshu/ （阿里云 + Docker nginx） |
 | 设备日志服务 | https://ali.popcalico.top/tingshu-log/ （systemd `tingshu-log`，本机 8790） |
 | 推荐名录 | https://ali.popcalico.top/tingshu/recommend.json |
-| 测试 | `flutter test` → **97 个用例全绿** |
+| 测试 | `flutter test` → **108 个用例全绿** |
 
 > **发版纪律（重要）**：标准线已给老人实际使用。**没有明确指示，只推 beta，不动 stable。**
 
@@ -81,6 +81,7 @@ TS_HOST=... TS_PWD=... python tools/deploy_server.py --stable   # 单独推标�
 | 33 | 1.1.29 | 11-28 | beta | 字体不再跟随系统放大；推荐改标准名录；日志多点回传 |
 | 34 | 1.1.30 | 11-28 | beta | 名录可在手机上查看/编辑/同步；设备日志稳定 ID + 重命名/删除 |
 | 35 | 1.1.31 | 11-29 | beta | 「只用 WiFi 联网」开关（默认开）；签名补 v3、缺证书不再退 debug |
+| 36 | 1.1.32 | 11-29 | beta | 修"用了流量还是能播"：联网判定改为每次现问 + HTTP 层硬闸 + 网络检测入口 |
 
 > 标记"内部迭代"的版本：当时为了联调连续 bump 了几次 build 号，没有面向用户的发布说明。
 > 代码层面的改动已合并进后续正式版本的描述里。
@@ -371,6 +372,44 @@ NDK 28.2 需手动装 · 依赖走国内镜像（`env.sh` 里 `PUB_HOSTED_URL` /
 - 新增 `docs/10-安装与签名说明.md`：解释"已签名为什么还提示未知来源"、
   各品牌一次设置路径、以及备案/上架/厂商认证的可行路径与材料清单
 
+
+### 1.1.32（36）· 11-29 · 修「只用 WiFi 联网」在真机上不生效
+
+**现象**：真机（华为 SGT-AL10，1.1.31）开着开关走移动数据，**没存过的回目照样能播**，
+服务端日志里一次 `net.blocked` 都没有；模拟器同一版本能正确拦住。
+
+**根因（三个都会静默放行的口子，叠在一起就是"拦不住"）**
+
+1. **只在启动时问一次系统**。之后全靠 `EventChannel` 推变化，部分机型（华为/荣耀
+   省电策略、进程被冻结期间）切网不推事件，缓存的旧值就一直是 `wifi`。
+2. **原生侧把 `caps == null` 报成 `none`**。`none`（没网）在策略里是"不拦"，
+   而真相是"这次没读到"。
+3. **Dart 侧 `unknown` 也是"不拦"**（本意是别误伤启动瞬间，但成了永久漏洞）。
+
+**改法**
+
+- `NetworkGuard` 新增 `ensureFresh()`：真要联网前**重新问一遍**系统（5 秒节流），
+  播放前、App 回前台、进设置页、每个 HTTP 请求都会过这一关
+- 读不到类型时不等于 WiFi：`resolveKind()` 退回**上次确认过**的类型
+  （新增 4 个单测钉住："上次是移动数据就照样拦""上次是 WiFi 就放行""冷启动才 unknown"）
+- 原生 `currentNetwork()` 改为返回 `{type, metered, notMetered, vpn}`：
+  `caps == null` → `unknown`（不再谎报 `none`）；`metered` 取系统能力位
+  `NET_CAPABILITY_NOT_METERED` 与 `isActiveNetworkMetered`/蜂窝传输里更保守的那个
+- 新增 `core/network/guard_interceptor.dart`：挂在 bili / 夸克 / 缓存 / 名录 /
+  更新 / 日志上报 6 个 Dio 上，**页面忘了判断也漏不出去**。
+  只拦"判得准"的情况（明确移动数据/计费网络），判不出类型时不硬拦——
+  免得把其实在 WiFi 上的人锁在门外
+- **诊断可读**：新增 `net.state` / `net.decision` / `net.probe.fail` 三类日志；
+  `play.start` 带上 `cache=yes/no`、`net=类型`、`wifiOnly`——
+  下次"没拦住"先看这两项就知道是走了网络还是本地缓存
+- 设置 → 网络 → 新增**「网络检测」**入口：点一下现问系统，弹一句"现在：移动数据（计费），
+  按设置不联网"，下面小字常显 `类型 mobile · 计费 是 · 开关 开`
+  （家属在电话里让老人念这一行即可）
+
+**排查笔记**：这类"开关没用"的问题别只看代码逻辑，先看有没有 `net.blocked` 日志——
+没有就说明守卫压根没判成"该拦"，方向直接转向"类型是怎么认出来的"。
+另外要排除一种正常情况：那一回**已经在缓存里**，移动数据下播放本地文件是设计如此，
+`play.start` 的 `cache=yes` 就是证据。
 
 ---
 

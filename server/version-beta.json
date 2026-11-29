@@ -1,8 +1,8 @@
 {
-  "versionCode": 35,
-  "versionName": "1.1.31",
+  "versionCode": 36,
+  "versionName": "1.1.32",
   "url": "https://ali.popcalico.top/tingshu/tingshu-beta.apk",
-  "size": 38663083,
-  "notes": "新增「只用 WiFi 联网」开关（默认开）：移动数据下不播放未缓存回目、不缓存、不检查更新；签名补 v3，缺证书不再退 debug",
+  "size": 38676771,
+  "notes": "修「只用 WiFi 联网」在真机不生效：联网前重新问系统、HTTP 层加硬闸、设置里加网络检测",
   "force": false
 }

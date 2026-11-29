@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/network/guard_interceptor.dart';
 import 'network_guard.dart';
 
 /// 服务器上 version.json 的内容。
@@ -79,7 +80,7 @@ class UpdateService extends ChangeNotifier {
       receiveTimeout: const Duration(seconds: 45),
       validateStatus: (s) => s != null && s < 400,
     ),
-  );
+  )..interceptors.add(const NetGuardInterceptor(name: 'update'));
 
   SharedPreferences? _sp;
   bool _ready = false;

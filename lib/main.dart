@@ -213,6 +213,9 @@ class _BootPageState extends State<BootPage> with WidgetsBindingObserver {
     } else if (state == AppLifecycleState.resumed) {
       // 回到前台：解锁/切回来时顺手补发（可能刚有网、或刚从冻结里醒来）
       LogReporter.instance.reportSoon(delay: const Duration(seconds: 5));
+      // 网络类型也重新问一次：后台被冻结期间切换 WiFi/流量，
+      // EventChannel 的事件可能已经丢了，回来不重问就会拿着旧值判断。
+      unawaited(NetworkGuard.instance.ensureFresh(force: true));
     }
   }
 

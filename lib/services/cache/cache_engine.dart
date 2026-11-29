@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../core/network/guard_interceptor.dart';
 import '../../models/ting.dart';
 import '../network_guard.dart';
 
@@ -84,7 +85,7 @@ class CacheEngine extends ChangeNotifier {
       followRedirects: true,
       validateStatus: (s) => s != null && s < 400,
     ),
-  );
+  )..interceptors.add(const NetGuardInterceptor(name: 'cache'));
 
   /// 正在下载的任务（同一文件不重复下）
   final Map<String, Future<String>> _inflight = {};
