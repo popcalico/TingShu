@@ -1,8 +1,8 @@
 {
-  "versionCode": 33,
-  "versionName": "1.1.29",
+  "versionCode": 34,
+  "versionName": "1.1.30",
   "url": "https://ali.popcalico.top/tingshu/tingshu-beta.apk",
-  "size": 38540197,
-  "notes": "字体不再跟随系统放大；推荐改为标准名录（服务器可更新）；日志改为每3分钟/出错/开播/进退后台多次回传",
+  "size": 38583973,
+  "notes": "推荐名录可在手机查看/编辑/同步；设备日志改稳定设备号，可重命名与删除",
   "force": false
 }
