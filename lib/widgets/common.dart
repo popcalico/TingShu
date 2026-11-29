@@ -257,6 +257,11 @@ void showTip(
         content: Text(text),
         duration: duration,
         action: action,
+        // Flutter 的默认规则是 `persist = action != null`：
+        // **带按钮的提示条永不自动消失**（见 snack_bar.dart:303）。
+        // 在手机上就是一条白条一直压在"上一回/下一回"上面，
+        // 老人会以为界面卡住了。这里强制按 duration 收掉。
+        persist: false,
       ),
     );
 }

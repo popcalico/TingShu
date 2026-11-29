@@ -1,8 +1,8 @@
 {
-  "versionCode": 34,
-  "versionName": "1.1.30",
+  "versionCode": 39,
+  "versionName": "1.1.35",
   "url": "https://ali.popcalico.top/tingshu/tingshu.apk",
-  "size": 38583973,
-  "notes": "修复手机系统字体调大后文字折行、看着吃力的问题；「推荐一本」改为人工精选名录，推的书更稳定；后台日志回传更及时，出问题能查到原因",
+  "size": 38680401,
+  "notes": "「只用 WiFi 联网」真机生效；推荐/换一本不再空转；预取 10 回；修提示条不消失",
   "force": false
 }

@@ -336,7 +336,9 @@ class TingPlayer extends ChangeNotifier {
     final g = NetworkGuard.instance;
     await g.ensureFresh();
     final blocked = g.blocked;
-    g.logDecision(blocked ? '播放被拦' : '播放前检查');
+    // 只在被拦时记一笔：放行的情况 `play.start` 已经带了 net/cache/wifiOnly，
+    // 每回都记会让老人手机的日志量翻倍。
+    if (blocked) g.logDecision('播放被拦');
     return blocked;
   }
 

@@ -13,8 +13,8 @@
 
 | 项 | 值 |
 |---|---|
-| 标准线 stable | **1.1.28（versionCode 32）** |
-| 测试线 beta | **1.1.33（versionCode 37）** |
+| 标准线 stable | **1.1.35（versionCode 39）**（2026-11-29 转正） |
+| 测试线 beta | **1.1.35（versionCode 39）** |
 | 包名 / 签名 | `cn.tingshu.app` / `CN=TingShu`（`android/app/tingshu-release.jks`） |
 | 仓库 | https://github.com/popcalico/TingShu （public） |
 | 工程根 | `E:\pingshu\src`（git 仓库）；`E:\pingshu\安装包` 归档；`E:\pingshu\签名备份` |
@@ -83,6 +83,8 @@ TS_HOST=... TS_PWD=... python tools/deploy_server.py --stable   # 单独推标�
 | 35 | 1.1.31 | 11-29 | beta | 「只用 WiFi 联网」开关（默认开）；签名补 v3、缺证书不再退 debug |
 | 36 | 1.1.32 | 11-29 | beta | 修"用了流量还是能播"：联网判定改为每次现问 + HTTP 层硬闸 + 网络检测入口 |
 | 37 | 1.1.33 | 11-29 | beta | 推荐一本/换一本不再空转整个名录；预取从 2 回提到 10 回（流量下 3 回） |
+| 38 | 1.1.34 | 11-29 | beta | 修带按钮的提示条永不消失（压在"下一回"上） |
+| 39 | 1.1.35 | 11-29 | beta → **stable(11-29)** | 缓存目录被系统清掉后能自愈；复核后转正 |
 
 > 标记"内部迭代"的版本：当时为了联调连续 bump 了几次 build 号，没有面向用户的发布说明。
 > 代码层面的改动已合并进后续正式版本的描述里。
@@ -437,6 +439,33 @@ NDK 28.2 需手动装 · 依赖走国内镜像（`env.sh` 里 `PUB_HOSTED_URL` /
 - 分寸：移动数据（用户自己关了"只用 WiFi"）下只预取 **3 回**，
   不替人一次花几百兆
 - 缓存总量仍是 10G 上限 + 最久未听先淘汰，不会无限涨
+
+### 1.1.34（38）· 11-29 · 带按钮的提示条永不消失
+
+**现象**：点「不喜欢这本，换一本」（书架只有一本、且按设置不联网）后，
+底部那条"现在是移动数据…去添加"一直压在「上一回/下一回」上面，几分钟都不走。
+
+**根因**：Flutter 的 `SnackBar` 默认 `persist = (action != null)`（见
+`packages/flutter/lib/src/material/snack_bar.dart`），**只要带操作按钮就不会自动消失**。
+1.1.30 起的"换不了：书架里只有这一本"一直有这个问题，只是平时很少走到那条路径。
+
+**改法**：`showTip` 统一显式传 `persist: false`，仍按各自 duration 收掉。
+实测：3 秒时还在、19 秒时已消失。
+
+### 1.1.35（39）· 11-29 · 缓存目录自愈 + 复核后转正
+
+- `CacheEngine._downloadFrom` / `_persist`：写入前确认目录存在，不在就重建。
+  手机"清理加速"或系统存储回收会删掉 `Android/data/<包>/files` 下的文件夹，
+  而进程还活着——原来之后每次写都抛 `PathNotFoundException`，
+  **听着正常但缓存永久失效**（这次复核时被我拿 `rm -rf` 删目录复现了同一个现象）
+- 复核内容（转正前）：模拟器实录
+  - 移动数据 + 开关开 + 未缓存 → 播放页出现"这一回还没存到手机里…"，
+    日志 `net.blocked {type: mobile}` ✅
+  - WiFi → 判定 `type=wifi, metered=false`，正常播放并开始缓存 ✅
+  - 移动数据 + 开关关 → 正常播放，预取只下 3 回（实测 1 当前 + 3 后续）✅
+  - 带按钮提示条 19 秒内消失 ✅
+  - 108 单测全绿、`flutter analyze` 无 error
+- 两条线同版本 39 发布（`--both`），避免 beta 设备被"降级"
 
 ---
 

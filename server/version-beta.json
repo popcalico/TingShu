@@ -1,8 +1,8 @@
 {
-  "versionCode": 37,
-  "versionName": "1.1.33",
+  "versionCode": 39,
+  "versionName": "1.1.35",
   "url": "https://ali.popcalico.top/tingshu/tingshu-beta.apk",
-  "size": 38679539,
-  "notes": "推荐一本不再空转整个名录（断网/流量下直接说清楚）；预取从 2 回提到 10 回，流量下 3 回",
+  "size": 38680401,
+  "notes": "「只用 WiFi 联网」真机生效；推荐/换一本不再空转；预取 10 回；修提示条不消失",
   "force": false
 }

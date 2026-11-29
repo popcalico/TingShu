@@ -270,6 +270,13 @@ class CacheEngine extends ChangeNotifier {
     final target = File(_pathOf(key));
     IOSink? sink;
     try {
+      // 目录可能被外部清掉：手机的"清理加速"、系统存储回收都会删
+      // Android/data 下的文件夹，进程却还活着。少了这一句，之后每次写都抛
+      // PathNotFoundException，缓存从此静默失效（听着正常，但再也不会存下来）。
+      if (!await _dir.exists()) {
+        await _dir.create(recursive: true);
+        debugPrint('[cache] 缓存目录被清掉了，已重建');
+      }
       final res = await _dio.get<ResponseBody>(
         audio.url,
         options: Options(
@@ -415,6 +422,8 @@ class CacheEngine extends ChangeNotifier {
 
   Future<void> _persist() async {
     try {
+      // 同 _downloadFrom：目录被系统清理掉时不能就此放弃记账
+      if (!await _dir.exists()) await _dir.create(recursive: true);
       final f = File('${_dir.path}/index.json');
       await f.writeAsString(jsonEncode(_index.values.map((e) => e.toJson()).toList()));
     } catch (_) {}
