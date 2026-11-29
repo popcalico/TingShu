@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_log.dart';
+import 'network_guard.dart';
 
 /// 服务器上的一台设备
 class RemoteDevice {
@@ -114,6 +115,12 @@ class LogReporter {
   /// 返回 true 表示服务器收下了（游标已前移）。
   /// 任何失败都吞掉——日志上报不该影响用户。
   Future<bool> reportNow({int maxEntries = 800}) async {
+    // 日志体积很小，但"只用 WiFi"是个承诺：移动数据下就一律不发，
+    // 等连上 WiFi 由定时器一次性补传（游标保证不丢）。
+    if (NetworkGuard.instance.blocked) {
+      _lastError = '移动数据下已暂停上报（连上 WiFi 自动补传）';
+      return false;
+    }
     if (_busy) return false;
     _busy = true;
     _lastAttemptAt = DateTime.now();

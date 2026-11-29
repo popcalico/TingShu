@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'network_guard.dart';
+
 /// 服务器上 version.json 的内容。
 ///
 /// ```json
@@ -213,6 +215,8 @@ class UpdateService extends ChangeNotifier {
   /// 弱网下第一次连接失败很常见（家用宽带、跨网、DNS 慢），
   /// 所以这里重试 3 次，并把底层英文异常翻译成人话。
   Future<UpdateInfo?> fetchLatest() async {
+    // 移动数据 + 只用 WiFi：连"查一下有没有新版"都不做（这也是一次联网）
+    if (NetworkGuard.instance.blocked) return null;
     if (!configured) return null;
     final base = manifestUrl;
     final url = '$base${base.contains('?') ? '&' : '?'}t=${DateTime.now().millisecondsSinceEpoch}';
@@ -269,6 +273,10 @@ class UpdateService extends ChangeNotifier {
   /// 1. **已下好的不重下**（安装失败后重试时直接复用，省 36MB 流量）；
   /// 2. **支持 Range 的服务器断点续传**（Nginx 默认支持），断一次不用从 0 开始。
   Future<String> download(UpdateInfo info, {void Function(double)? onProgress}) async {
+    // 下载 36MB，移动数据下绝对不做
+    if (NetworkGuard.instance.blocked) {
+      throw Exception('移动数据下已关闭联网，连上 WiFi 再更新');
+    }
     final base = await getExternalStorageDirectory() ?? await getApplicationSupportDirectory();
     final dir = Directory('${base.path}/update');
     if (!await dir.exists()) await dir.create(recursive: true);

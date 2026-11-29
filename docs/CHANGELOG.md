@@ -14,7 +14,7 @@
 | 项 | 值 |
 |---|---|
 | 标准线 stable | **1.1.28（versionCode 32）** |
-| 测试线 beta | **1.1.30（versionCode 34）** |
+| 测试线 beta | **1.1.31（versionCode 35）** |
 | 包名 / 签名 | `cn.tingshu.app` / `CN=TingShu`（`android/app/tingshu-release.jks`） |
 | 仓库 | https://github.com/popcalico/TingShu （public） |
 | 工程根 | `E:\pingshu\src`（git 仓库）；`E:\pingshu\安装包` 归档；`E:\pingshu\签名备份` |
@@ -80,6 +80,7 @@ TS_HOST=... TS_PWD=... python tools/deploy_server.py --stable   # 单独推标�
 | 32 | 1.1.28 | 11-23 | beta → **stable(11-28)** | 播放历史（按天分组、点一下接着听） |
 | 33 | 1.1.29 | 11-28 | beta | 字体不再跟随系统放大；推荐改标准名录；日志多点回传 |
 | 34 | 1.1.30 | 11-28 | beta | 名录可在手机上查看/编辑/同步；设备日志稳定 ID + 重命名/删除 |
+| 35 | 1.1.31 | 11-29 | beta | 「只用 WiFi 联网」开关（默认开）；签名补 v3、缺证书不再退 debug |
 
 > 标记"内部迭代"的版本：当时为了联调连续 bump 了几次 build 号，没有面向用户的发布说明。
 > 代码层面的改动已合并进后续正式版本的描述里。
@@ -348,6 +349,28 @@ NDK 28.2 需手动装 · 依赖走国内镜像（`env.sh` 里 `PUB_HOSTED_URL` /
   `renamedAt` 防止被上报冲掉）/ 删除（`DELETE /device`）
 - 修 `GET /list` 的 `lastAt`：原来循环开头 `break`，取到的是**最早**一条；
   改为一遍扫完取 max，并按最近活跃排序
+
+### 1.1.31（35）· 11-29 · 只用 WiFi 联网 + 签名加固
+
+**新增「只用 WiFi 联网」开关（默认开）**
+
+- 设置 → 网络 → 只用 WiFi 联网，并显示当前网络类型（Wi-Fi / 移动数据）
+- 开启后，移动数据下：**不播放未缓存的回目、不缓存、不预取、不查更新、不上报日志、
+  不搜网络**；已经存到手机里的音频照常播放（完全离线）
+- 网络类型由原生 `ConnectivityManager` 提供（新增 `tingshu/network` 通道 +
+  `tingshu/network_events` 推变化），不靠"能不能连通"猜
+- 判定抽成纯函数 `NetworkGuard.blockedByPolicy`，6 个单测覆盖
+  （含"未知类型不误伤""计费 other 也拦"）
+- 各入口的提示都写明原因与解决办法，不是笼统的"网络错误"
+
+**签名加固**
+
+- release 签名显式启用 v2 + v3（原只有 v2）；v1 在 minSdk 24 下系统不需要
+- **缺少 `key.properties` 时构建直接失败**，不再回退 debug 签名——
+  debug 证书的包无法覆盖升级，用户会以为"装不上"
+- 新增 `docs/10-安装与签名说明.md`：解释"已签名为什么还提示未知来源"、
+  各品牌一次设置路径、以及备案/上架/厂商认证的可行路径与材料清单
+
 
 ---
 

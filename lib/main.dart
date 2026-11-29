@@ -18,6 +18,7 @@ import 'services/cache/cache_engine.dart';
 import 'services/history.dart';
 import 'services/library.dart';
 import 'services/nas/nas_source.dart';
+import 'services/network_guard.dart';
 import 'services/quark/quark_api.dart';
 import 'services/recommend_catalog.dart';
 import 'services/update_service.dart';
@@ -29,6 +30,8 @@ Future<void> main() async {
   // init 自己会吞掉所有异常，不会因为日志挂掉拖住启动。
   await AppLog.instance.init();
   _installErrorHandlers();
+  // 网络类型要在任何联网动作之前拿到，否则启动瞬间可能偷偷走流量
+  unawaited(NetworkGuard.instance.init());
   AppLog.instance.event('app.start', 'App 启动', data: {
     'version': AppLog.instance.versionName,
     'code': AppLog.instance.versionCode,

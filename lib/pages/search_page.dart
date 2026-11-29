@@ -5,6 +5,7 @@ import '../models/ting.dart';
 import '../services/bili_source.dart';
 import '../services/app_log.dart';
 import '../services/library.dart';
+import '../services/network_guard.dart';
 import '../services/local_search.dart';
 import '../widgets/common.dart';
 import 'book_page.dart';
@@ -52,6 +53,17 @@ class _SearchPageState extends State<SearchPage> {
     });
 
     AppLog.instance.event('search', '搜索「$kw」', data: {'local': _local.length});
+
+    // 移动数据 + 只用 WiFi：本地结果照常给，网络那半段不查
+    if (NetworkGuard.instance.blocked) {
+      setState(() {
+        _searching = false;
+        _remoteError = _local.isEmpty
+            ? '现在是移动数据，已按设置不联网，网上搜不了。连上 WiFi 再搜。'
+            : '现在是移动数据，已按设置不联网。上面是书架里找到的。';
+      });
+      return;
+    }
     try {
       final list = await BiliSource.instance.search(kw);
       if (!mounted || _keyword != kw) return;

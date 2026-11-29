@@ -7,6 +7,7 @@ import '../models/ting.dart';
 import '../player/ting_player.dart';
 import '../services/bili_source.dart';
 import '../services/library.dart';
+import '../services/network_guard.dart';
 import '../services/nas/nas_source.dart';
 import '../services/quark/quark_source.dart';
 import '../widgets/common.dart';
@@ -44,6 +45,11 @@ class _BookPageState extends State<BookPage> {
   Future<void> _ensureChapters() async {
     if (_book.chapters.isNotEmpty) {
       _jumpToCurrent();
+      return;
+    }
+    if (NetworkGuard.instance.blocked) {
+      setState(() => _loading = false);
+      showTip(context, NetworkGuard.blockedHint);
       return;
     }
     setState(() => _loading = true);

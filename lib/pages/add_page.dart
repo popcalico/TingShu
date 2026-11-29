@@ -6,6 +6,7 @@ import '../services/bili_source.dart';
 import '../services/app_log.dart';
 import '../services/book_group.dart';
 import '../services/library.dart';
+import '../services/network_guard.dart';
 import '../services/nas/nas_source.dart';
 import '../services/quark/quark_api.dart';
 import '../services/quark/quark_source.dart';
@@ -68,6 +69,15 @@ class _AddPageState extends State<AddPage> {
   }
 
   Future<void> _loadQuark({bool force = false}) async {
+    if (NetworkGuard.instance.blocked) {
+      setState(() {
+        _loading = false;
+        _books = const [];
+        _groups = const [];
+        _error = NetworkGuard.blockedHint;
+      });
+      return;
+    }
     final api = QuarkApi.instance;
     if (!api.hasLogin) {
       setState(() {
@@ -115,6 +125,15 @@ class _AddPageState extends State<AddPage> {
   }
 
   Future<void> _loadNas({bool force = false}) async {
+    if (NetworkGuard.instance.blocked) {
+      setState(() {
+        _loading = false;
+        _books = const [];
+        _groups = const [];
+        _error = NetworkGuard.blockedHint;
+      });
+      return;
+    }
     final nas = NasSource.instance;
     if (!nas.configured) {
       setState(() {
@@ -172,6 +191,13 @@ class _AddPageState extends State<AddPage> {
       _error = null;
       _books = const [];
     });
+    if (NetworkGuard.instance.blocked) {
+      setState(() {
+        _loading = false;
+        _error = NetworkGuard.blockedHint;
+      });
+      return;
+    }
     try {
       final list = await BiliSource.instance.search('$q 评书');
       if (!mounted) return;

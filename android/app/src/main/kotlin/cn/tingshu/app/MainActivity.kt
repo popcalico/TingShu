@@ -13,6 +13,9 @@ import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -450,6 +453,98 @@ class MainActivity : AudioServiceActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        // 网络类型：只在 WiFi 下载这件事，必须靠系统判断，
+        // 不能用"能连通"来猜——移动数据也能连通。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "tingshu/network")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "get" -> result.success(currentNetwork())
+                    else -> result.notImplemented()
+                }
+            }
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "tingshu/network_events")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    networkSink = events
+                    startNetworkWatch()
+                    events?.success(currentNetwork())
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    networkSink = null
+                    stopNetworkWatch()
+                }
+            })
+    }
+
+    // ---------- 网络类型 ----------
+
+    private var networkSink: EventChannel.EventSink? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    private fun connectivity(): ConnectivityManager =
+        getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+
+    /// 返回 {type, metered}：type 是 wifi/mobile/none/other。
+    ///
+    /// 为什么不用 ping 判断：移动数据一样能通，判断"是不是 WiFi"只能问系统。
+    /// VPN 打开时 capabilities 可能只报 VPN，所以再带上 metered 让 Dart 侧兜底。
+    private fun currentNetwork(): Map<String, Any> {
+        return try {
+            val cm = connectivity()
+            val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+            val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true ||
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true
+            val cell = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+            val type = when {
+                wifi -> "wifi"
+                cell -> "mobile"
+                caps == null -> "none"
+                else -> "other"
+            }
+            mapOf(
+                "type" to type,
+                "metered" to (cm.isActiveNetworkMetered || cell),
+            )
+        } catch (_: Exception) {
+            mapOf("type" to "unknown", "metered" to false)
+        }
+    }
+
+    private fun startNetworkWatch() {
+        if (networkCallback != null) return
+        try {
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                private fun push() {
+                    try {
+                        networkSink?.success(currentNetwork())
+                    } catch (_: Exception) {
+                    }
+                }
+
+                override fun onAvailable(network: Network) = push()
+                override fun onLost(network: Network) = push()
+                override fun onCapabilitiesChanged(
+                    network: Network,
+                    networkCapabilities: NetworkCapabilities,
+                ) = push()
+            }
+            connectivity().registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        } catch (_: Exception) {
+            networkCallback = null
+        }
+    }
+
+    private fun stopNetworkWatch() {
+        val cb = networkCallback ?: return
+        try {
+            connectivity().unregisterNetworkCallback(cb)
+        } catch (_: Exception) {
+        }
+        networkCallback = null
     }
 
     // ---------- 书架备份（公共下载目录） ----------
@@ -668,6 +763,7 @@ class MainActivity : AudioServiceActivity() {
             unregisterReceiver(noisyReceiver)
         } catch (_: Exception) {
         }
+        stopNetworkWatch()
         super.onDestroy()
     }
 

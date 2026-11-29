@@ -42,18 +42,32 @@ android {
                 keyPassword = keystoreProperties.getProperty("keyPassword")
                 storeFile = file(keystoreProperties.getProperty("storeFile"))
                 storePassword = keystoreProperties.getProperty("storePassword")
+                // 三种签名方案全开：
+                // - v1（JAR）：个别老 ROM 的安装器/企业分发校验只认 v1
+                // - v2：Android 7+ 的主力方案
+                // - v3：支持密钥轮换，新系统校验更完整
+                // - v4：配合 .idsig 做增量安装（应用内更新更快）
+                // 只开 v2 时，少数国产安装器会报"未签名/解析失败"。
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = true
             }
         }
     }
 
     buildTypes {
         release {
-            // 有 key.properties 用正式证书签名，否则回退 debug 签名
-            signingConfig = if (hasReleaseKeystore) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            // 必须用正式证书。以前缺少 key.properties 时会"退回 debug 签名"，
+            // 那样的包在手机上看起来像"未签名/来源不明"，而且**无法覆盖安装**
+            // （签名不同，系统会拒绝升级）。所以缺了就直接失败，别产出坏包。
+            if (!hasReleaseKeystore) {
+                throw GradleException(
+                    "缺少 android/key.properties：release 包必须用正式证书签名。\n" +
+                        "把 key.properties.example 复制成 key.properties 并填好密码与 jks 路径。"
+                )
             }
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             isShrinkResources = false
             proguardFiles(

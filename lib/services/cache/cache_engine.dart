@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../models/ting.dart';
+import '../network_guard.dart';
 
 /// 一条缓存记录（一回音频 = 一个文件）。
 class CacheEntry {
@@ -215,6 +216,8 @@ class CacheEngine extends ChangeNotifier {
     Future<ResolvedAudio> Function() resolve,
     void Function(double, int)? onProgress,
   ) async {
+    // 移动数据 + "只用 WiFi" 时，连直链都不去取——取直链本身就是一次联网
+    if (NetworkGuard.instance.blocked) throw const OfflineByPolicy();
     final audio = await resolve();
     return _downloadFrom(key, book, chapter, audio, onProgress);
   }
@@ -228,6 +231,9 @@ class CacheEngine extends ChangeNotifier {
     TingChapter chapter,
     ResolvedAudio audio,
   ) async {
+    // 音已经在放了（说明这一路用户是允许的），但"存到手机里"是额外流量，
+    // 移动数据下就不做了
+    if (NetworkGuard.instance.blocked) return;
     await load();
     final key = keyOf(book.source, book.id, chapter.key);
     final existing = _index[key];
@@ -418,6 +424,8 @@ class CacheEngine extends ChangeNotifier {
   /// 把接下来几回排进预取队列（老人不爱等，趁这一回还在播就先下好）
   void prefetch(TingBook book, List<TingChapter> chapters,
       {required Future<ResolvedAudio> Function(TingChapter) resolve}) {
+    // 预取纯属"顺手多下几回"，移动数据下一律不做
+    if (NetworkGuard.instance.blocked) return;
     for (final ch in chapters) {
       final key = keyOf(book.source, book.id, ch.key);
       if (_index.containsKey(key)) continue;

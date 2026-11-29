@@ -1,8 +1,8 @@
 {
-  "versionCode": 34,
-  "versionName": "1.1.30",
+  "versionCode": 35,
+  "versionName": "1.1.31",
   "url": "https://ali.popcalico.top/tingshu/tingshu-beta.apk",
-  "size": 38583973,
-  "notes": "推荐名录可在手机查看/编辑/同步；设备日志改稳定设备号，可重命名与删除",
+  "size": 38663083,
+  "notes": "新增「只用 WiFi 联网」开关（默认开）：移动数据下不播放未缓存回目、不缓存、不检查更新；签名补 v3，缺证书不再退 debug",
   "force": false
 }

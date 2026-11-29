@@ -13,6 +13,7 @@ import '../services/device_perms.dart';
 import '../services/history.dart';
 import '../services/library.dart';
 import '../services/nas/nas_source.dart';
+import '../services/network_guard.dart';
 import '../services/notify_permission.dart';
 import '../services/play_diagnose.dart';
 import '../services/quark/quark_api.dart';
@@ -42,6 +43,27 @@ class _SettingsPageState extends State<SettingsPage> {
     _refreshPerms();
     _refreshBackup();
     _refreshCatalog();
+    // 网络类型变化时刷新"当前网络"那行字（Wi-Fi ↔ 移动数据）
+    NetworkGuard.instance.addListener(_onNetChanged);
+  }
+
+  void _onNetChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    NetworkGuard.instance.removeListener(_onNetChanged);
+    super.dispose();
+  }
+
+  Future<void> _toggleWifiOnly() async {
+    final lib = Library.instance;
+    final next = !lib.wifiOnly;
+    await lib.setWifiOnly(next);
+    if (!mounted) return;
+    setState(() {});
+    showTip(context, next ? '已开启：移动数据下不再联网下载' : '已关闭：移动数据也会联网，注意流量');
   }
 
   /// 标准推荐名录：本地有几条、有没有未同步的修改
@@ -275,6 +297,28 @@ class _SettingsPageState extends State<SettingsPage> {
                       ],
                       const SizedBox(height: 22),
 
+                      _section('网络'),
+                      BigRow(
+                        title: '只用 WiFi 联网',
+                        icon: Icons.wifi_rounded,
+                        value: lib.wifiOnly ? '已开启' : '已关闭',
+                        valueColor: lib.wifiOnly ? TingColors.done : TingColors.warn,
+                        onTap: _toggleWifiOnly,
+                      ),
+                      const SizedBox(height: 6),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Text(
+                          lib.wifiOnly
+                              ? '开启后：移动数据下不播放还没存到手机里的回目、不缓存、不检查更新。'
+                                  '已经存过的照常听。\n当前网络：${NetworkGuard.instance.label}'
+                              : '关闭后：移动数据也会联网播放、缓存和更新，请注意流量。\n'
+                                  '当前网络：${NetworkGuard.instance.label}',
+                          style: const TextStyle(fontSize: 15, height: 1.55, color: TingColors.muted),
+                        ),
+                      ),
+                      const SizedBox(height: 22),
+
                       _section('手机存储'),
                       BigRow(
                         title: '听过的声音占空间',
@@ -492,6 +536,11 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!svc.configured) return;
     }
     if (!mounted) return;
+    // 移动数据 + 只用 WiFi：查版本也是一次联网，直接说清楚
+    if (NetworkGuard.instance.blocked) {
+      showTip(context, '现在是移动数据，已按设置不检查更新。连上 WiFi 再试。');
+      return;
+    }
     final messenger = ScaffoldMessenger.of(context);
     messenger.showSnackBar(const SnackBar(content: Text('正在检查更新…')));
 

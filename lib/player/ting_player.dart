@@ -13,6 +13,7 @@ import '../services/cache/cache_engine.dart';
 import '../services/history.dart';
 import '../services/library.dart';
 import '../services/log_reporter.dart';
+import '../services/network_guard.dart';
 import '../services/nas/nas_source.dart';
 import '../services/quark/quark_api.dart';
 import '../services/quark/quark_source.dart';
@@ -346,6 +347,17 @@ class TingPlayer extends ChangeNotifier {
       final cachedPath = _cache.cachedPath(b.source, b.id, ch.key);
       if (cachedPath != null) {
         await _mp.open(Media(cachedPath), play: false);
+      } else if (NetworkGuard.instance.blocked) {
+        // 没缓存 + 当前是移动数据 + 开了"只用 WiFi"：
+        // 不取直链、不流播，直接告诉老人该连 WiFi 了。
+        // 已经缓存过的回目在上面就走掉了，移动数据下照样能听。
+        _state = TingState.error;
+        _error = '这一回还没存到手机里。现在是移动数据，'
+            '设置里关闭了"只用 WiFi"才会用流量播放。';
+        notifyListeners();
+        _pushState(force: true);
+        AppLog.instance.warn('net.blocked', '移动数据下跳过播放《${b.title}》${ch.numbered}');
+        return;
       } else {
         // 没存过：拿到直链立刻开播，边听边把整回存到本地。
         //
@@ -408,6 +420,13 @@ class TingPlayer extends ChangeNotifier {
       AppLog.instance.error('play.fail', '播放失败：${b.title} ${ch.numbered}',
           e: e, data: {'src': b.source.id, 'ch': _index + 1});
       notifyListeners();
+    } on OfflineByPolicy {
+      if (token != _openToken) return;
+      _state = TingState.error;
+      _error = '现在是移动数据，已按设置不联网。连上 WiFi 再听这一回。';
+      notifyListeners();
+      _pushState(force: true);
+      return;
     } catch (e) {
       if (token != _openToken) return;
       _state = TingState.error;
