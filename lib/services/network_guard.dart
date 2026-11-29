@@ -97,6 +97,17 @@ class NetworkGuard extends ChangeNotifier {
   static NetKind resolveKind(NetKind current, NetKind lastGood) =>
       current == NetKind.unknown ? lastGood : current;
 
+  /// 现在走的是不是计费网络（移动数据/计费热点）。
+  ///
+  /// 给"多下几回"这类可选动作做分寸用：WiFi 下可以下 10 回，
+  /// 计费网络下就别那么豪爽。
+  bool get onMetered {
+    final k = effectiveKind;
+    if (k == NetKind.mobile) return true;
+    if (k == NetKind.other && effectiveMetered) return true;
+    return false;
+  }
+
   /// 是否被"只用 WiFi"拦住
   bool get blocked => blockedByPolicy(
         wifiOnly: Library.instance.wifiOnly,

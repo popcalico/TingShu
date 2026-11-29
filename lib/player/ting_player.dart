@@ -578,13 +578,29 @@ class TingPlayer extends ChangeNotifier {
     }
   }
 
-  /// 预取后面两回：老人听到一半切下一回时不用等下载
+  /// 预取后面 10 回（原来只有 2 回）。
+  ///
+  /// 原来 2 回的问题：
+  /// - 老人听到第 3 回就得等下载，网慢的时候要转十几秒；
+  /// - 断开 WiFi 之后只有 2 回可听，"换一本"也几乎没有本地内容可挑；
+  /// - 手机上信号一差，接着听就卡。
+  ///
+  /// 10 回大约是 1~3 小时的量，够一次听完，WiFi 下也存得下
+  /// （缓存上限 10G，最久未听的先淘汰）。
+  static const _prefetchAhead = 10;
+
+  /// 移动数据（用户主动关掉了"只用 WiFi"）时只下 3 回：
+  /// 开关是他自己关的，但一下替人花几百兆流量仍然不合适。
+  static const _prefetchAheadMetered = 3;
+
+  /// 预取后面十回：老人切下一回时不用等下载
   void _prefetchNext() {
     final b = book;
     if (b == null) return;
     final from = _index + 1;
-    final to = (_index + 3).clamp(from, b.chapters.length);
     if (from >= b.chapters.length) return;
+    final ahead = NetworkGuard.instance.onMetered ? _prefetchAheadMetered : _prefetchAhead;
+    final to = (from + ahead).clamp(from, b.chapters.length);
     _cache.prefetch(b, b.chapters.sublist(from, to), resolve: (ch) => _resolve(b, ch));
   }
 

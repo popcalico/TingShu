@@ -6,6 +6,7 @@ import '../core/theme/ting_theme.dart';
 import '../player/ting_player.dart';
 import '../services/cache/cache_engine.dart';
 import '../services/library.dart';
+import '../services/network_guard.dart';
 import '../services/recommend.dart';
 import '../widgets/common.dart';
 import '../widgets/recommend_flow.dart';
@@ -454,8 +455,23 @@ Future<void> _skipBook(BuildContext context, TingPlayer p) async {
   //
   // 原来的做法是弹一句"书架里只有这一本"就结束，等于按钮点了没反应：
   // 老人点"不喜欢"是想**马上听点别的**，不是想听一句解释。
-  final changed = await _skipToOnline(context, p);
-  if (!context.mounted || changed) return;
+  final result = await _skipToOnline(context, p);
+  if (!context.mounted || result == _SkipResult.ok) return;
+
+  if (result == _SkipResult.blocked) {
+    showTip(
+      context,
+      '现在是移动数据，已按设置不联网。连上 WiFi 再换，或者让家里人加一本。',
+      duration: const Duration(seconds: 6),
+      action: SnackBarAction(
+        label: '去添加',
+        onPressed: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const ShelfPage()),
+        ),
+      ),
+    );
+    return;
+  }
 
   showTip(
     context,
@@ -475,7 +491,17 @@ Future<void> _skipBook(BuildContext context, TingPlayer p) async {
 ///
 /// 复用"推荐一本"的逻辑：它会排除当前正在播的这本、排除听过的书，
 /// 先试书架、再试网络。
-Future<bool> _skipToOnline(BuildContext context, TingPlayer p) async {
+enum _SkipResult { ok, none, blocked }
+
+Future<_SkipResult> _skipToOnline(BuildContext context, TingPlayer p) async {
+  // 书架里没别的书 = 只能联网找。现在是"按设置不联网"的话，
+  // 直接说清楚，别转 25 秒再给一句"网上也没找到"。
+  await NetworkGuard.instance.ensureFresh();
+  if (NetworkGuard.instance.blocked) {
+    NetworkGuard.instance.logDecision('换一本');
+    return _SkipResult.blocked;
+  }
+
   var dialogOpen = true;
   // 网络搜索要几秒，挂个遮罩；不 await，否则后面的代码等不到
   unawaited(showDialog<void>(
@@ -496,24 +522,27 @@ Future<bool> _skipToOnline(BuildContext context, TingPlayer p) async {
         .pick()
         .timeout(const Duration(seconds: 25));
     closeDialog();
-    if (!context.mounted) return false;
-    if (pick == null) return false;
+    if (!context.mounted) return _SkipResult.none;
+    if (pick == null) return _SkipResult.none;
 
     final cur = p.book;
     // 兜底：万一推回来的还是当前这本，别在原地打转
     if (cur != null &&
         pick.book.id == cur.id &&
         pick.book.source == cur.source) {
-      return false;
+      return _SkipResult.none;
     }
 
     await p.open(pick.book, pick.startIndex);
-    if (!context.mounted) return false;
+    if (!context.mounted) return _SkipResult.none;
     showTip(context, '换成了《${pick.book.title}》${pick.fromLibrary ? '' : '（网上找的）'}');
-    return true;
+    return _SkipResult.ok;
+  } on RecommendBlocked {
+    closeDialog();
+    return _SkipResult.blocked;
   } catch (_) {
     closeDialog();
-    return false;
+    return _SkipResult.none;
   }
 }
 

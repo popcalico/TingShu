@@ -8,6 +8,7 @@ import '../pages/player_page.dart';
 import '../player/ting_player.dart';
 import '../services/app_log.dart';
 import '../services/library.dart';
+import '../services/network_guard.dart';
 import '../services/recommend.dart';
 
 /// 点"推荐一本"之后的完整流程：找书 → 入库 → 进播放页。
@@ -28,10 +29,14 @@ Future<void> startRecommend(BuildContext context) async {
 
   RecommendPick? pick;
   var failed = false;
+  var blocked = false;
   try {
     pick = await RecommendService.instance
         .pick(onStep: (s) => step.value = s)
         .timeout(const Duration(seconds: 60));
+  } on RecommendBlocked {
+    // 不是"网络不好"，是设置里不让联网——提示得能照着做
+    blocked = true;
   } catch (_) {
     failed = true;
   }
@@ -43,10 +48,17 @@ Future<void> startRecommend(BuildContext context) async {
     messenger.showSnackBar(
       SnackBar(
         content: Text(
-          failed ? '找书时网络不太顺，让家里人帮你挑一本吧' : '没找到没听过的书，让家里人帮你挑一本吧',
-          style: const TextStyle(fontSize: 17),
+          blocked
+              ? '现在是移动数据，已按设置不联网。连上 WiFi 再点推荐，'
+                  '或者让家里人帮你加一本。'
+              : NetworkGuard.instance.offline
+                  ? '现在没有网络。让家里人看看 WiFi 是不是断了。'
+                  : failed
+                      ? '找书时网络不太顺，让家里人帮你挑一本吧'
+                      : '没找到没听过的书，让家里人帮你挑一本吧',
+          style: const TextStyle(fontSize: 17, height: 1.45),
         ),
-        duration: const Duration(seconds: 4),
+        duration: Duration(seconds: blocked ? 6 : 4),
       ),
     );
     return;

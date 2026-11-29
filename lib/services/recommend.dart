@@ -3,8 +3,20 @@ import 'bili_source.dart';
 import 'cache/cache_engine.dart';
 import 'library.dart';
 import 'nas/scanner.dart';
+import 'network_guard.dart';
 import 'recommend_catalog.dart';
 import 'title_key.dart';
+
+/// 被"只用 WiFi"拦住，推荐没法联网。
+///
+/// 单独一个异常：界面要说"连上 WiFi 再推"，而不是含糊的"网络不太顺"——
+/// 老人听到"网络不顺"只会反复按同一个按钮。
+class RecommendBlocked implements Exception {
+  const RecommendBlocked();
+
+  @override
+  String toString() => '移动数据下已按设置关闭联网';
+}
 
 /// "推荐一本"的结果。
 class RecommendPick {
@@ -66,9 +78,27 @@ class RecommendService {
     final local = _pickLocal();
     if (local != null) return local;
 
+    // 书架里没有可推的，接下来只能联网。
+    //
+    // 2026-11-29 修：以前不管拦不拦都往下走，会拿 6 条名录 + 7 个搜索词
+    // 一条条试（每条 1~2 秒，还要再取详情），老人盯着"正在找《XX》…"
+    // 转半分钟，最后只得到一句"网络不太顺"。现在先问一句允不允许联网，
+    // 拦着就立刻抛出，界面直接说"连上 WiFi 再推"。
+    await NetworkGuard.instance.ensureFresh();
+    if (NetworkGuard.instance.blocked) {
+      NetworkGuard.instance.logDecision('推荐一本');
+      throw const RecommendBlocked();
+    }
+
     onStep?.call('书架里都听过了，正在网上找…');
     return _pickOnline(onStep: onStep);
   }
+
+  /// 连续失败几次就收手。
+  ///
+  /// 断网/弱网时没必要把名录和关键词全试一遍：老人等十几秒就不耐烦了，
+  /// 早点说"没找到"比转圈更有用。
+  static const _maxFailStreak = 2;
 
   // ---------------- 本地 ----------------
 
@@ -171,6 +201,7 @@ class RecommendService {
 
     // 一条要搜一次网，试太多老人等不起；6 条足够覆盖"前面几本都听过了"
     var tried = 0;
+    var failStreak = 0;
     for (final item in items) {
       if (heard.any((h) => TitleKey.same(h, item.title))) continue;
       if (TitleKey.anySame(onShelf, item.title)) continue;
@@ -182,7 +213,11 @@ class RecommendService {
       List<TingBook> list;
       try {
         list = await bili.search(item.searchText, order: 'click');
+        failStreak = 0;
       } catch (_) {
+        // 被"只用 WiFi"拦住就别再往下试了，直接让界面说清楚
+        if (NetworkGuard.instance.hardBlocked) throw const RecommendBlocked();
+        if (++failStreak >= _maxFailStreak) break;
         continue;
       }
 
@@ -201,6 +236,7 @@ class RecommendService {
       }
       final ordered = [...exact, ...loose];
 
+      var detailFail = 0;
       for (final b in ordered.take(4)) {
         try {
           final full = await bili.detail(b);
@@ -223,6 +259,9 @@ class RecommendService {
                 : '推荐名录 · ${item.author}《${item.title}》',
           );
         } catch (_) {
+          if (NetworkGuard.instance.hardBlocked) throw const RecommendBlocked();
+          // 详情连续取不到（多半是网断了），这一条也别再试了
+          if (++detailFail >= _maxFailStreak) break;
           continue;
         }
       }
@@ -249,13 +288,17 @@ class RecommendService {
 
     final byId = <String, TingBook>{};
     final seen = <String>{};
+    var failStreak = 0;
 
     for (final kw in keywords) {
       onStep?.call('正在网上找评书…');
       List<TingBook> list;
       try {
         list = await bili.search(kw, order: 'click'); // 按播放量
+        failStreak = 0;
       } catch (_) {
+        if (NetworkGuard.instance.hardBlocked) throw const RecommendBlocked();
+        if (++failStreak >= _maxFailStreak) break;
         continue;
       }
 
@@ -286,6 +329,7 @@ class RecommendService {
         return b.playCount.compareTo(a.playCount);
       });
 
+    var detailFail = 0;
     for (final b in cands.take(8)) {
       onStep?.call('正在看《${b.title}》有多少回…');
       try {
@@ -312,7 +356,9 @@ class RecommendService {
           reason: '网上播放量高的',
         );
       } catch (_) {
-        // 这一本取不到详情，换下一本
+        // 这一本取不到详情，换下一本；连续失败说明网断了，别再往下试
+        if (NetworkGuard.instance.hardBlocked) throw const RecommendBlocked();
+        if (++detailFail >= _maxFailStreak) break;
         continue;
       }
     }
