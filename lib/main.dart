@@ -7,7 +7,7 @@ import 'package:media_kit/media_kit.dart';
 
 import 'core/network/bili_client.dart';
 import 'core/theme/ting_theme.dart';
-import 'pages/home_page.dart';
+import 'pages/player_page.dart';
 import 'pages/setup_page.dart';
 import 'player/ting_audio_handler.dart';
 import 'player/ting_player.dart';
@@ -336,6 +336,7 @@ class _BootPageState extends State<BootPage> with WidgetsBindingObserver {
       );
     }
     if (!Library.instance.setupDone) return const SetupPage();
-    return const HomePage();
+    // 首页就是播放页：打开就能听，不再先看一张"继续收听"卡片。
+    return const PlayerPage(root: true);
   }
 }

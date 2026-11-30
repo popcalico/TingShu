@@ -1,8 +1,8 @@
 {
-  "versionCode": 41,
-  "versionName": "1.1.37",
+  "versionCode": 42,
+  "versionName": "1.1.38",
   "url": "https://ali.popcalico.top/tingshu/tingshu-beta.apk",
-  "size": 38721672,
-  "notes": "主界面只留播放、推荐收进菜单；日志可点看版本/存储/缓存清单；家属可远程把老人拉回原位（10 秒内生效）；联网判断即时",
+  "size": 38710462,
+  "notes": "打开就是播放页；菜单只留书架/设置；书架收拢添加·推荐·历史；设置压成 4 行（链接/网络/远程/高级）",
   "force": false
 }

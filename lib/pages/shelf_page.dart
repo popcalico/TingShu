@@ -7,8 +7,10 @@ import '../services/cache/cache_engine.dart';
 import '../services/app_log.dart';
 import '../services/library.dart';
 import '../widgets/common.dart';
+import '../widgets/recommend_flow.dart';
 import 'add_page.dart';
 import 'book_page.dart';
+import 'history_page.dart';
 
 /// 全部书架：一部书一行，字大、行高，右边"接着听"。
 ///
@@ -114,7 +116,7 @@ class _ShelfPageState extends State<ShelfPage> {
             return Column(
               children: [
                 TingBar(
-                  title: _editing ? '选择要删的书' : '全部书架',
+                  title: _editing ? '选择要删的书' : '书架',
                   actions: [
                     if (shelf.isNotEmpty)
                       TextButton(
@@ -136,7 +138,7 @@ class _ShelfPageState extends State<ShelfPage> {
                           child: Padding(
                             padding: EdgeInsets.all(28),
                             child: Text(
-                              '书架是空的\n\n点下面的"添加评书"，把网盘里的评书加进来',
+                              '书架是空的\n\n点下面的「添加评书」，把网盘或 NAS 里的评书加进来',
                               textAlign: TextAlign.center,
                               style: TextStyle(fontSize: T.fontBody, height: 1.7, color: TingColors.muted),
                             ),
@@ -278,17 +280,48 @@ class _ShelfPageState extends State<ShelfPage> {
       );
     }
 
+    // 挑书的三件事都收在这一页：
+    // 添加（家里的网盘/NAS）、推荐（没听过的）、历史（接着上次听）。
+    // 这样主界面就只剩"播放"，不用在菜单里翻来翻去。
     return Padding(
       padding: const EdgeInsets.fromLTRB(T.pagePad, 0, T.pagePad, 14),
-      child: SizedBox(
-        width: double.infinity,
-        child: FilledButton.icon(
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const AddPage()),
+      child: Column(
+        children: [
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const AddPage()),
+              ),
+              icon: const Icon(Icons.add_rounded, size: 34),
+              label: const Text('添加评书', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+            ),
           ),
-          icon: const Icon(Icons.add_rounded, size: 34),
-          label: const Text('添加评书', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
-        ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => startRecommend(context),
+                  icon: const Icon(Icons.auto_awesome_rounded, size: 24),
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(56)),
+                  label: const Text('推荐一本', style: TextStyle(fontSize: 19)),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const HistoryPage()),
+                  ),
+                  icon: const Icon(Icons.history_rounded, size: 24),
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(56)),
+                  label: const Text('播放历史', style: TextStyle(fontSize: 19)),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

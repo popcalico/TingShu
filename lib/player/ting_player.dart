@@ -43,6 +43,9 @@ class TingPlayer extends ChangeNotifier {
 
   ShelfItem? _item;
   int _index = 0;
+
+  /// 媒体还没真正打开（prepareCurrent 摆好界面、等第一次播放）
+  bool _needsOpen = false;
   TingState _state = TingState.idle;
   String? _error;
 
@@ -212,6 +215,11 @@ class TingPlayer extends ChangeNotifier {
     final it = _item ?? _lib.current;
     if (it == null) return;
     _item = it;
+    if (_needsOpen) {
+      // prepareCurrent 只摆了书名和回目，媒体还没打开
+      await _playCurrent(positionMs: _position.inMilliseconds);
+      return;
+    }
     if (_state == TingState.paused) {
       await _mp.play();
       _state = TingState.playing;
@@ -342,7 +350,29 @@ class TingPlayer extends ChangeNotifier {
     return blocked;
   }
 
-  Future<void> _playCurrent({int positionMs = 0}) async {
+  /// 打开 App 时把"上次听的那回"摆好，但**不出声**。
+  ///
+  /// 首页就是播放页（1.1.38），打开就该看见"上次听到第 13 回 19:05"，
+  /// 按一下大按钮接着听。但绝不能在老人掏出手机时就自己响——
+  /// 可能在地铁上、可能刚睡着。
+  ///
+  /// 移动数据（按设置不联网）时不预载媒体：只摆书和回目，
+  /// 等他按播放再给出"连上 WiFi"的提示，避免一打开就红一片。
+  Future<void> prepareCurrent() async {
+    if (_item != null) return;
+    final it = _lib.current;
+    if (it == null || it.book.chapters.isEmpty) return;
+    _item = it;
+    _index = it.chapterIndex.clamp(0, (it.book.chapters.length - 1).clamp(0, 1 << 30));
+    _position = Duration(milliseconds: it.positionMs);
+    _state = TingState.paused;
+    _needsOpen = true;
+    notifyListeners();
+    if (NetworkGuard.instance.blocked) return;
+    await _playCurrent(positionMs: it.positionMs, autoPlay: false);
+  }
+
+  Future<void> _playCurrent({int positionMs = 0, bool autoPlay = true}) async {
     final b = book;
     if (b == null || b.chapters.isEmpty) return;
     final ch = b.chapters[_index];
@@ -409,11 +439,19 @@ class TingPlayer extends ChangeNotifier {
         await _seekAfterReady(positionMs, token);
       }
       if (token != _openToken) return;
-      await AudioFocus.instance.request();
-      await _mp.play();
-      _state = TingState.playing;
+      _needsOpen = false;
+      if (autoPlay) {
+        await AudioFocus.instance.request();
+        await _mp.play();
+        _state = TingState.playing;
+      } else {
+        // 装好了、就等按播放：进度条和回目都能正常显示
+        _state = TingState.paused;
+      }
       notifyListeners();
       _pushState(force: true);
+
+      if (!autoPlay) return;
 
       await _lib.saveProgress(b.source, b.id, chapterIndex: _index);
       _startSaveTicker();

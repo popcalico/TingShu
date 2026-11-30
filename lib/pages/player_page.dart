@@ -9,7 +9,9 @@ import '../services/library.dart';
 import '../services/network_guard.dart';
 import '../services/recommend.dart';
 import '../widgets/common.dart';
+import '../widgets/home_extras.dart';
 import '../widgets/recommend_flow.dart';
+import '../widgets/root_menu.dart';
 import 'shelf_page.dart';
 
 /// 播放页：只有"上一回 / 播放 / 下一回"和一根进度条。
@@ -17,13 +19,46 @@ import 'shelf_page.dart';
 /// 老人不需要"播放器"，他们需要"一个能出声的开关"。
 /// 所以中间那个播放键做到 148dp，屏幕再小也一按就中。
 class PlayerPage extends StatefulWidget {
-  const PlayerPage({super.key});
+  const PlayerPage({super.key, this.root = false});
+
+  /// true = 这一页就是首页（1.1.38 起）。
+  /// 区别只在外壳：不显示返回箭头，右上角换成"书架/设置"菜单；
+  /// 没书可放时给一个「去书架挑一本」，而不是一句"还没有开始听"。
+  final bool root;
 
   @override
   State<PlayerPage> createState() => _PlayerPageState();
 }
 
 class _PlayerPageState extends State<PlayerPage> {
+  bool _notifyOk = true;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.root) {
+      // 首页要管的三件杂事：通知权限提示条、静默查更新、备份恢复提示
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _refreshNotify();
+        // 首页就是播放页：把上次听的那回摆好（不出声），按一下才继续
+        unawaited(TingPlayer.instance.prepareCurrent());
+        unawaited(autoCheckUpdateOnStart(context));
+        unawaited(maybeOfferRestore(context));
+      });
+    }
+  }
+
+  Future<void> _refreshNotify() async {
+    final ok = await checkNotify();
+    if (!mounted) return;
+    setState(() => _notifyOk = ok);
+  }
+
+  Future<void> _openNotify() async {
+    await askNotify();
+    await _refreshNotify();
+  }
+
   @override
   void dispose() {
     // 离开播放页立刻落一次进度。
@@ -44,20 +79,30 @@ class _PlayerPageState extends State<PlayerPage> {
             final book = p.book;
             final chapter = p.chapter;
             if (book == null) {
-              return const Column(
+              return Column(
                 children: [
-                  TingBar(title: '听评书'),
-                  Expanded(
-                    child: Center(
-                      child: Text('还没有开始听', style: TextStyle(fontSize: T.fontBody)),
-                    ),
+                  TingBar(
+                    title: '听评书',
+                    showBack: !widget.root,
+                    actions: widget.root ? const [RootMenu(compact: true)] : const [],
                   ),
+                  Expanded(child: _emptyView()),
                 ],
               );
             }
             return Column(
               children: [
-                TingBar(title: book.title, subtitle: book.author),
+                TingBar(
+                  title: book.title,
+                  subtitle: book.author,
+                  showBack: !widget.root,
+                  actions: widget.root
+                      ? [
+                          const RootMenu(compact: true),
+                        ]
+                      : const [],
+                ),
+                if (widget.root && !_notifyOk) NotifyBanner(onOpen: _openNotify),
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: T.pagePad),
@@ -93,6 +138,51 @@ class _PlayerPageState extends State<PlayerPage> {
               ],
             );
           },
+        ),
+      ),
+    );
+  }
+
+  /// 没有任何书可放时的样子（只有 root 会看到）。
+  ///
+  /// 不再让老人对着"还没有开始听"发呆：给一个大按钮直接去书架，
+  /// 书架里能添加、能推荐、能看历史——挑书的事都在那一页。
+  Widget _emptyView() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.headphones_rounded, size: 72, color: TingColors.muted),
+            const SizedBox(height: 18),
+            const Text(
+              '还没有在听的书',
+              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: TingColors.ink),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              '去书架挑一本，点一下就出声',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 17, height: 1.5, color: TingColors.muted),
+            ),
+            const SizedBox(height: 24),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const ShelfPage()),
+                ),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(T.buttonHeight),
+                ),
+                child: const Text(
+                  '去书架挑一本',
+                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -629,8 +719,20 @@ class _FinishedHint extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 14),
-            // 听完了直接给下一步，别把老人晾在这儿
-            const PickBookButtons(compact: true),
+            // 听完了直接给下一步，别把老人晾在这儿。
+            // 只留"去书架"：推荐一本已经收进书架页，主流程不再出现。
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const ShelfPage()),
+                ),
+                child: const Text(
+                  '去书架换一本',
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
           ],
         ),
       ),

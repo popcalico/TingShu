@@ -8,7 +8,7 @@ import '../services/backup_service.dart';
 import '../services/library.dart';
 import '../services/quark/quark_api.dart';
 import '../widgets/common.dart';
-import 'home_page.dart';
+import 'player_page.dart';
 import 'quark_login_page.dart';
 
 /// 首次配置向导：**所有需要系统授权的东西，一次问完**。
@@ -111,7 +111,7 @@ class _SetupPageState extends State<SetupPage> with WidgetsBindingObserver {
     // 恢复完配置可能已经是"已完成"，直接进首页
     if (Library.instance.setupDone) {
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const HomePage()),
+        MaterialPageRoute(builder: (_) => const PlayerPage(root: true)),
       );
     } else {
       setState(() {});
@@ -123,7 +123,7 @@ class _SetupPageState extends State<SetupPage> with WidgetsBindingObserver {
     await Library.instance.markSetupDone();
     if (!mounted) return;
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const HomePage()),
+      MaterialPageRoute(builder: (_) => const PlayerPage(root: true)),
     );
   }
 
