@@ -159,7 +159,7 @@ class RemoteService extends ChangeNotifier {
           } else {
             final idx = _intOf(cmd['chapterIndex']).clamp(0, chapters.length - 1);
             final pos = _intOf(cmd['positionMs']);
-            await TingPlayer.instance.open(item.book, idx, positionMs: pos);
+            await TingPlayer.instance.open(item.book, idx, positionMs: pos, from: 'remote');
             ok = true;
             msg = '已回到《${item.book.title}》第 ${idx + 1} 回';
           }

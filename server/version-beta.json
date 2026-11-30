@@ -1,8 +1,8 @@
 {
-  "versionCode": 45,
-  "versionName": "1.1.41",
+  "versionCode": 46,
+  "versionName": "1.1.42",
   "url": "https://ali.popcalico.top/tingshu/tingshu-beta.apk",
-  "size": 38732668,
-  "notes": "首页=播放页；远程可把老人拉回原位、可推指定书；修最近听过重复；设置整理为 4 项 + 高级",
+  "size": 38737815,
+  "notes": "换一本加确认框和一键换回去；play.start 记录谁换的书（from）",
   "force": false
 }

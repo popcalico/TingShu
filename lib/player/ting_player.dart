@@ -46,6 +46,9 @@ class TingPlayer extends ChangeNotifier {
 
   /// 媒体还没真正打开（prepareCurrent 摆好界面、等第一次播放）
   bool _needsOpen = false;
+
+  /// 这次开播是谁发起的（shelf / skipBook / recommend / remote / resume…）
+  String _openFrom = '';
   TingState _state = TingState.idle;
   String? _error;
 
@@ -171,7 +174,10 @@ class TingPlayer extends ChangeNotifier {
   /// 两种情况直接复用当前播放，**不重新加载**：
   /// 1. 点的就是正在放（或刚暂停）的同一回 —— 否则从首页进来会"从第 1 秒重头开始"；
   /// 2. 同一回正在准备中 —— 避免重复下载、重复 open。
-  Future<void> open(TingBook book, int index, {int positionMs = 0}) async {
+  Future<void> open(TingBook book, int index, {int positionMs = 0, String from = ''}) async {
+    // 记下"这次是谁把书换过来的"：书架、换一本、推荐、远程、历史……
+    // 老人说"它自己跳走了"时，日志里没有这一项就只能靠猜（2026-11-30 就是这样）。
+    _openFrom = from;
     final idx = book.chapters.isEmpty ? 0 : index.clamp(0, book.chapters.length - 1);
 
     final sameAsNow = _item != null &&
@@ -215,6 +221,7 @@ class TingPlayer extends ChangeNotifier {
     _item = it;
     if (_needsOpen) {
       // prepareCurrent 只摆了书名和回目，媒体还没打开
+      _openFrom = _openFrom.isEmpty ? 'resume' : _openFrom;
       await _playCurrent(positionMs: _position.inMilliseconds);
       return;
     }
@@ -457,6 +464,7 @@ class TingPlayer extends ChangeNotifier {
 
       AppLog.instance.event('play.start', '播放《${b.title}》${ch.numbered}', data: {
         'src': b.source.id,
+        'from': _openFrom.isEmpty ? 'unknown' : _openFrom,
         'ch': _index + 1,
         'total': b.chapters.length,
         // 本地缓存还是走网络：老人说"没拦住"时，先看这一项

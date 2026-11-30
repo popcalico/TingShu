@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../core/theme/ting_theme.dart';
 import '../player/ting_player.dart';
+import '../services/app_log.dart';
 import '../services/cache/cache_engine.dart';
 import '../services/library.dart';
 import '../services/network_guard.dart';
@@ -567,9 +568,53 @@ Future<void> _skipBook(BuildContext context, TingPlayer p) async {
   if (next != null) {
     final chapters = next.book.chapters;
     final idx = chapters.isEmpty ? 0 : next.chapterIndex.clamp(0, chapters.length - 1);
-    await p.open(next.book, idx, positionMs: next.positionMs);
+
+    // 一次点击就把整本书换掉，代价太大：老人误触之后找不到原来那本，
+    // 而且"上次在听"随即变成新书，重开 App 也跟着跑（2026-11-30 姥姥那次）。
+    // 所以先问一句"换到哪本"，看清楚再换。
     if (!context.mounted) return;
-    showTip(context, '换成了《${next.book.title}》');
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('换一本？', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+        content: Text(
+          '现在听：《${cur.title}》\n'
+          '换成：《${next!.book.title}》'
+          '${chapters.isEmpty ? '' : '（从第 ${idx + 1} 回开始）'}',
+          style: const TextStyle(fontSize: 18, height: 1.6),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('不换')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('换这本', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
+    if (go != true || !context.mounted) return;
+
+    // 记下换之前的书和位置：误触之后一条「换回去」就能回来
+    final prevBook = cur;
+    final prevIndex = p.index;
+    final prevPos = p.position.inMilliseconds;
+
+    await p.open(next.book, idx, positionMs: next.positionMs, from: 'skipBook');
+    AppLog.instance.event(
+      'play.skip',
+      '换一本：《${prevBook.title}》→《${next.book.title}》',
+      data: {'from_index': prevIndex + 1, 'to_index': idx + 1},
+    );
+    if (!context.mounted) return;
+    showTip(
+      context,
+      '换成了《${next.book.title}》',
+      duration: const Duration(seconds: 7),
+      action: SnackBarAction(
+        label: '换回去',
+        onPressed: () => p.open(prevBook, prevIndex, positionMs: prevPos, from: 'skipUndo'),
+      ),
+    );
     return;
   }
 

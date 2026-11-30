@@ -290,7 +290,7 @@ class _HistoryTile extends StatelessWidget {
     final sameChapter = item.chapterIndex == idx;
     final pos = sameChapter ? item.positionMs : 0;
 
-    await TingPlayer.instance.open(item.book, idx, positionMs: pos);
+    await TingPlayer.instance.open(item.book, idx, positionMs: pos, from: 'history');
     if (!context.mounted) return;
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => const PlayerPage()),

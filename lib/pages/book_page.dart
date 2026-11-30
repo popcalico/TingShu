@@ -102,7 +102,7 @@ class _BookPageState extends State<BookPage> {
     final resume = item != null && item.chapterIndex == index ? item.positionMs : 0;
 
     // 立刻开始准备，但不等它——播放页会显示下载进度，准备好自动出声
-    unawaited(TingPlayer.instance.open(_book, index, positionMs: resume));
+    unawaited(TingPlayer.instance.open(_book, index, positionMs: resume, from: 'shelf'));
 
     if (!mounted) {
       _opening = false;

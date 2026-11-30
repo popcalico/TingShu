@@ -73,7 +73,7 @@ Future<void> startRecommend(BuildContext context) async {
     'from': pick.fromLibrary ? 'shelf' : 'online',
   });
   // 不 await：第一次要下载，等它会让按钮"点了没反应"
-  unawaited(TingPlayer.instance.open(pick.book, pick.startIndex, positionMs: 0));
+  unawaited(TingPlayer.instance.open(pick.book, pick.startIndex, positionMs: 0, from: 'recommend'));
   nav.push(MaterialPageRoute(builder: (_) => const PlayerPage()));
 }
 
