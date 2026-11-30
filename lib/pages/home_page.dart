@@ -13,7 +13,6 @@ import '../widgets/common.dart';
 import '../widgets/recommend_flow.dart';
 import '../widgets/update_prompt.dart';
 import 'add_page.dart';
-import 'book_page.dart';
 import 'history_page.dart';
 import 'player_page.dart';
 import 'search_page.dart';
@@ -174,7 +173,6 @@ class _HomePageState extends State<HomePage> {
           animation: Listenable.merge([lib, TingPlayer.instance]),
           builder: (context, _) {
             final current = lib.current;
-            final shelf = lib.shelf;
             return Column(
               children: [
                 _Header(),
@@ -183,29 +181,10 @@ class _HomePageState extends State<HomePage> {
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(T.pagePad, 0, T.pagePad, 12),
                     children: [
+                      // 主界面只放"播放"：一张继续收听卡片，别的全收进菜单。
+                      // 老人误触的来源就是下面那片书架和"推荐一本"格子，
+                      // 手指一滑就点进去了，然后要等几十秒搜书——看着像卡死。
                       _ContinueCard(item: current),
-                      const SizedBox(height: 26),
-                      if (shelf.isNotEmpty) ...[
-                        Row(
-                          children: [
-                            const Text(
-                              '我的书架',
-                              style: TextStyle(
-                                fontSize: T.fontTitle,
-                                fontWeight: FontWeight.w700,
-                                color: TingColors.ink,
-                              ),
-                            ),
-                            const Spacer(),
-                            Text(
-                              '共 ${shelf.length} 部',
-                              style: const TextStyle(fontSize: T.fontSmall, color: TingColors.muted),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        _ShelfGrid(items: shelf.take(6).toList()),
-                      ],
                     ],
                   ),
                 ),
@@ -275,6 +254,9 @@ class _HomeMenu extends StatelessWidget {
         _item(1, Icons.add_circle_outline_rounded, '添加评书'),
         _item(2, Icons.menu_book_rounded, '全部书架'),
         _item(3, Icons.history_rounded, '播放历史'),
+        // 推荐一本藏进菜单：原来它钉在书架最后一格，老人一滑就点到，
+        // 之后要联网搜书几十秒，看着像卡死。放到这里要点两下才会触发。
+        _item(5, Icons.auto_awesome_rounded, '推荐一本'),
         _item(4, Icons.settings_outlined, '设置'),
       ],
       onSelected: (v) {
@@ -285,6 +267,8 @@ class _HomeMenu extends StatelessWidget {
             Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ShelfPage()));
           case 3:
             Navigator.of(context).push(MaterialPageRoute(builder: (_) => const HistoryPage()));
+          case 5:
+            startRecommend(context);
           case 4:
             Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsPage()));
         }
@@ -450,118 +434,6 @@ class _PickCard extends StatelessWidget {
           const SizedBox(height: 18),
           const PickBookButtons(),
         ],
-      ),
-    );
-  }
-}
-
-class _ShelfGrid extends StatelessWidget {
-  final List<ShelfItem> items;
-
-  const _ShelfGrid({required this.items});
-
-  @override
-  Widget build(BuildContext context) {
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      // 最后多一格放"推荐一本"：书架翻到底就有下一步，不用再回顶部找
-      itemCount: items.length + 1,
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        mainAxisSpacing: 14,
-        crossAxisSpacing: 14,
-        mainAxisExtent: 108,
-      ),
-      itemBuilder: (context, i) {
-        if (i == items.length) return const _RecommendTile();
-        final it = items[i];
-        return InkWell(
-          borderRadius: BorderRadius.circular(T.radius),
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => BookPage(book: it.book)),
-          ),
-          child: Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: TingColors.surface,
-              borderRadius: BorderRadius.circular(T.radius),
-              border: Border.all(color: TingColors.line),
-            ),
-            child: Row(
-              children: [
-                CoverBox(book: it.book, size: 62),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        it.book.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 19,
-                          height: 1.25,
-                          fontWeight: FontWeight.w600,
-                          color: TingColors.ink,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        it.book.count > 0 ? '${it.book.count} 回' : it.book.author,
-                        style: const TextStyle(fontSize: T.fontSmall, color: TingColors.muted),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-/// 书架末尾的"推荐一本"格子。
-///
-/// 用户要求把推荐放在书架最后一个位置：老人看完自己的书，手指自然滑到底，
-/// 就在那儿给他一个"再来一本"，不用退回去找按钮。
-class _RecommendTile extends StatelessWidget {
-  const _RecommendTile();
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(T.radius),
-      onTap: () => startRecommend(context),
-      child: Container(
-        decoration: BoxDecoration(
-          color: TingColors.primarySoft,
-          borderRadius: BorderRadius.circular(T.radius),
-          border: Border.all(color: TingColors.primary.withValues(alpha: 0.4), width: 1.5),
-        ),
-        child: const Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.auto_awesome_rounded, size: 30, color: TingColors.primary),
-            SizedBox(height: 6),
-            Text(
-              '推荐一本',
-              style: TextStyle(
-                fontSize: 19,
-                fontWeight: FontWeight.w700,
-                color: TingColors.primary,
-              ),
-            ),
-            Text(
-              '没听过的',
-              style: TextStyle(fontSize: 14, color: TingColors.muted),
-            ),
-          ],
-        ),
       ),
     );
   }

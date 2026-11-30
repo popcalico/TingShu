@@ -327,14 +327,14 @@ class TingPlayer extends ChangeNotifier {
 
   // ---- 内部 ----
 
-  /// 开播前重新问一次系统网络类型（缓存超过 5 秒就重问）。
+  /// 开播前重新问一次系统网络类型（**每次强制问**，不吃缓存）。
   ///
-  /// 不能只信启动时那一次：EventChannel 在部分机型（华为/荣耀省电策略下）
-  /// 切换网络不一定推事件，拿着旧的"wifi"判断就是 2026-11-29 那个
-  /// "流量下照样能播"的 bug。判定依据顺便写进日志，事后能查是谁放行的。
+  /// 不能只信启动时那一次，也不该吃几秒前的缓存：老人可能刚把 WiFi 关掉，
+  /// 这时候还拿着"wifi"判断就会用流量播出去。
+  /// 判定依据顺便写进日志，事后能查是谁放行的。
   Future<bool> _blockedNow() async {
     final g = NetworkGuard.instance;
-    await g.ensureFresh();
+    await g.ensureFresh(force: true);
     final blocked = g.blocked;
     // 只在被拦时记一笔：放行的情况 `play.start` 已经带了 net/cache/wifiOnly，
     // 每回都记会让老人手机的日志量翻倍。

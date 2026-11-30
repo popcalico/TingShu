@@ -25,7 +25,12 @@ class NetGuardInterceptor extends Interceptor {
     RequestInterceptorHandler handler,
   ) async {
     try {
-      await NetworkGuard.instance.ensureFresh();
+      // 每次真的要联网都重新问系统一遍（1 秒内的并发请求共用一次结果）。
+      // 原来是 5 秒：网络刚切过去的那几秒会拿着旧值判断，
+      // 界面就显示"还是之前的网络"，看起来像没生效。
+      await NetworkGuard.instance.ensureFresh(
+        maxAge: const Duration(seconds: 1),
+      );
     } catch (e) {
       debugPrint('[net] 拦截器取网络类型失败：$e');
     }

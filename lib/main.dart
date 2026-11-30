@@ -21,6 +21,7 @@ import 'services/nas/nas_source.dart';
 import 'services/network_guard.dart';
 import 'services/quark/quark_api.dart';
 import 'services/recommend_catalog.dart';
+import 'services/remote_service.dart';
 import 'services/update_service.dart';
 
 Future<void> main() async {
@@ -62,6 +63,10 @@ Future<void> main() async {
 
   // 推荐名录先在后台更新一份，点"推荐一本"时就是现成的
   unawaited(RecommendCatalog.instance.ensureFresh());
+
+  // 远程"拉回来"：每 10 秒问一次有没有家属下发的指令。
+  // 老人误触之后，这是唯一能在电话外面把他救回原位的办法。
+  unawaited(RemoteService.instance.start());
 }
 
 /// 把崩溃记进日志。老人手机上出问题，光看"闪退了"没法定位，

@@ -1,8 +1,8 @@
 {
-  "versionCode": 39,
-  "versionName": "1.1.35",
+  "versionCode": 41,
+  "versionName": "1.1.37",
   "url": "https://ali.popcalico.top/tingshu/tingshu-beta.apk",
-  "size": 38680401,
-  "notes": "「只用 WiFi 联网」真机生效；推荐/换一本不再空转；预取 10 回；修提示条不消失",
+  "size": 38721672,
+  "notes": "主界面只留播放、推荐收进菜单；日志可点看版本/存储/缓存清单；家属可远程把老人拉回原位（10 秒内生效）；联网判断即时",
   "force": false
 }

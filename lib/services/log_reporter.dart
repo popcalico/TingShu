@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/network/guard_interceptor.dart';
 import 'app_log.dart';
+import 'device_stats.dart';
 import 'network_guard.dart';
 
 /// 服务器上的一台设备
@@ -17,24 +18,32 @@ class RemoteDevice {
     required this.versionName,
     required this.lastAt,
     required this.count,
+    this.versionCode = 0,
+    this.stats,
   });
 
   final String deviceId;
   final String deviceName;
   final String model;
   final String versionName;
+  final int versionCode;
   final DateTime? lastAt;
   final int count;
+
+  /// 该设备最近一次上报带来的体检信息（版本/存储/缓存清单）
+  final Map<String, dynamic>? stats;
 
   static RemoteDevice fromJson(Map<String, dynamic> m) => RemoteDevice(
         deviceId: '${m['deviceId'] ?? ''}',
         deviceName: '${m['deviceName'] ?? ''}',
         model: '${m['model'] ?? ''}',
         versionName: '${m['versionName'] ?? ''}',
+        versionCode: (m['versionCode'] as num?)?.toInt() ?? 0,
         lastAt: (m['lastAt'] as num?) == null
             ? null
             : DateTime.fromMillisecondsSinceEpoch((m['lastAt'] as num).toInt()),
         count: (m['count'] as num?)?.toInt() ?? 0,
+        stats: m['stats'] is Map ? (m['stats'] as Map).cast<String, dynamic>() : null,
       );
 }
 
@@ -155,6 +164,9 @@ class LogReporter {
           // 老设备号交给服务器合并，避免同一台手机在列表里出现两次
           'legacyIds': AppLog.instance.legacyIds,
           'sentAt': DateTime.now().millisecondsSinceEpoch,
+          // 设备体检信息：家属在日志页点开任意一条就能看到版本、存储、缓存清单，
+          // 不用再让老人自己去找。取不到就传空，服务器会保留上一次的。
+          'stats': await _collectStats(),
           'entries': batch.map((e) => e.toJson()).toList(),
         }),
       );
@@ -175,6 +187,15 @@ class LogReporter {
       return false;
     } finally {
       _busy = false;
+    }
+  }
+
+  Future<Map<String, dynamic>?> _collectStats() async {
+    try {
+      return await DeviceStats.collect();
+    } catch (e) {
+      // 体检信息只是附加内容，坏了不能影响日志上报
+      return null;
     }
   }
 

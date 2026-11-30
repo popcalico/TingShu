@@ -420,6 +420,35 @@ class CacheEngine extends ChangeNotifier {
       .where((e) => e.bookId == bookId && e.source == source.id)
       .length;
 
+  /// 缓存里一共有多少回
+  int get cachedTotal => _index.length;
+
+  /// 按书汇总：日志详情里给家属看"到底存了些什么"。
+  ///
+  /// 只列书名/来源/回数/字节，不带文件路径——路径对家属没意义，
+  /// 反倒会把手机里的目录结构泄露到日志网页上。
+  List<Map<String, dynamic>> byBook() {
+    final grouped = <String, Map<String, dynamic>>{};
+    for (final e in _index.values) {
+      final k = '${e.source}|${e.bookId}';
+      final m = grouped.putIfAbsent(
+        k,
+        () => {
+          'title': e.bookTitle.isEmpty ? e.chapterTitle : e.bookTitle,
+          'bookId': e.bookId,
+          'source': TingSourceLabel.parse(e.source),
+          'cached': 0,
+          'bytes': 0,
+        },
+      );
+      m['cached'] = (m['cached'] as int) + 1;
+      m['bytes'] = (m['bytes'] as int) + e.bytes;
+    }
+    final list = grouped.values.toList()
+      ..sort((a, b) => (b['bytes'] as int).compareTo(a['bytes'] as int));
+    return list;
+  }
+
   Future<void> _persist() async {
     try {
       // 同 _downloadFrom：目录被系统清理掉时不能就此放弃记账

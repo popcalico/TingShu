@@ -10,6 +10,11 @@
     DELETE /device?device=      删掉一台设备的全部日志
     GET    /catalog             读推荐名录（和静态 recommend.json 同一份）
     PUT    /catalog             写推荐名录 {"items": [...]}，同时刷新静态文件
+    POST   /state               设备心跳：现在在听哪本书、第几回、第几秒
+    GET    /state?device=       某台设备最近的状态（含最近 60 次历史）
+    PUT    /remote              家属下发远程指令（恢复到某书某回某秒 / 暂停）
+    GET    /remote?device=      设备轮询取指令（也带 applied 回执）
+    POST   /remote/ack          设备回报"指令已执行/失败原因" 
 
 存储：<DATA>/<deviceId>/<YYYY-MM-DD>.jsonl，一天一个文件。
 每行是"日志条目 + 设备信息"，直接用 jq / pandas 就能分析。
@@ -47,6 +52,10 @@ MAX_BODY = 8 * 1024 * 1024
 CATALOG = os.environ.get('TS_CATALOG_PATH', '/opt/tingshu-log/catalog.json')
 CATALOG_PUBLIC = os.environ.get('TS_CATALOG_PUBLIC', '/opt/tingshu/www/recommend.json')
 
+# 远程配置：设备状态心跳 + 家属下发指令，一设备一文件
+STATE_DIR = os.environ.get('TS_STATE_DIR', '/opt/tingshu-log/state')
+REMOTE_DIR = os.environ.get('TS_REMOTE_DIR', '/opt/tingshu-log/remote')
+
 SAFE = re.compile(r'[^A-Za-z0-9_.-]')
 
 
@@ -72,6 +81,22 @@ def write_meta(device: str, meta: dict):
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, 'device.json'), 'w', encoding='utf-8') as f:
         json.dump(meta, f, ensure_ascii=False)
+
+
+def read_json_file(path: str, default):
+    try:
+        with open(path, encoding='utf-8') as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def write_json_file(path: str, obj):
+    os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(obj, f, ensure_ascii=False)
+    os.replace(tmp, path)
 
 
 def read_meta(device: str) -> dict:
@@ -261,6 +286,59 @@ class Handler(BaseHTTPRequestHandler):
             write_meta(device, meta)
             return self._json(200, {'ok': True, 'device': device, 'name': name})
 
+        # ---- 设备心跳：现在在听什么、听到哪儿 ----
+        # 家属远程"恢复到误触之前"，靠的就是这一串历史。
+        if path == '/state':
+            payload = self._read_json()
+            if not isinstance(payload, dict):
+                return self._json(400, {'ok': False, 'error': 'bad json'})
+            device = safe_id(payload.get('deviceId'))
+            st = payload.get('state')
+            if not device or not isinstance(st, dict):
+                return self._json(400, {'ok': False, 'error': 'bad state'})
+            clean = {}
+            for k in ('bookId', 'source', 'title', 'chapterIndex',
+                      'chapterTitle', 'positionMs', 'total', 'playing'):
+                if k in st:
+                    v = st.get(k)
+                    clean[k] = v if isinstance(v, (int, float, bool)) else label(v, 80)
+            now = int(time.time() * 1000)
+            doc = read_json_file(os.path.join(STATE_DIR, device + '.json'), {})
+            hist = doc.get('history')
+            if not isinstance(hist, list):
+                hist = []
+            hist.append({'at': now, 'state': clean})
+            hist = hist[-60:]          # 一小时内差不多够回溯
+            write_json_file(os.path.join(STATE_DIR, device + '.json'),
+                            {'updatedAt': now, 'state': clean, 'history': hist})
+            return self._json(200, {'ok': True})
+
+        # ---- 设备回报指令执行结果 ----
+        if path == '/remote/ack':
+            payload = self._read_json()
+            if not isinstance(payload, dict):
+                return self._json(400, {'ok': False, 'error': 'bad json'})
+            device = safe_id(payload.get('deviceId'))
+            if not device:
+                return self._json(400, {'ok': False, 'error': 'bad device'})
+            p2 = os.path.join(REMOTE_DIR, device + '.json')
+            doc = read_json_file(p2, None)
+            if not isinstance(doc, dict):
+                return self._json(200, {'ok': True, 'ignored': True})
+            try:
+                cid = int(payload.get('id') or 0)
+            except (TypeError, ValueError):
+                cid = 0
+            # 只认最新那条的回报，老指令晚到的 ack 不该盖掉新的
+            if cid and cid == doc.get('id'):
+                doc['applied'] = {
+                    'at': int(time.time() * 1000),
+                    'ok': payload.get('ok') is True,
+                    'message': label(payload.get('message'), 120),
+                }
+                write_json_file(p2, doc)
+            return self._json(200, {'ok': True})
+
         if path != '/report':
             return self._json(404, {'ok': False, 'error': 'not found'})
 
@@ -294,6 +372,39 @@ class Handler(BaseHTTPRequestHandler):
             'lastCount': len(entries),
         }
 
+        # 设备体检信息（版本/存储/缓存清单）。老版本 App 不带这个字段，
+        # 那就保留上一次的，别把已有信息冲掉。
+        stats = payload.get('stats')
+        if isinstance(stats, dict):
+            books = stats.get('cacheBooks')
+            clean_books = []
+            if isinstance(books, list):
+                for b in books[:30]:
+                    if not isinstance(b, dict):
+                        continue
+                    clean_books.append({
+                        'title': label(b.get('title'), 60),
+                        'source': label(b.get('source'), 10),
+                        'cached': b.get('cached') if isinstance(b.get('cached'), (int, float)) else 0,
+                        'total': b.get('total') if isinstance(b.get('total'), (int, float)) else 0,
+                        'bytes': b.get('bytes') if isinstance(b.get('bytes'), (int, float)) else 0,
+                    })
+            meta['stats'] = {
+                'versionName': label(stats.get('versionName'), 20),
+                'versionCode': stats.get('versionCode') if isinstance(stats.get('versionCode'), (int, float)) else 0,
+                'model': label(stats.get('model'), 40),
+                'manufacturer': label(stats.get('manufacturer'), 40),
+                'sdk': stats.get('sdk') if isinstance(stats.get('sdk'), (int, float)) else 0,
+                'cacheBytes': stats.get('cacheBytes') if isinstance(stats.get('cacheBytes'), (int, float)) else 0,
+                'cacheLimit': stats.get('cacheLimit') if isinstance(stats.get('cacheLimit'), (int, float)) else 0,
+                'cacheCount': stats.get('cacheCount') if isinstance(stats.get('cacheCount'), (int, float)) else 0,
+                'shelfCount': stats.get('shelfCount') if isinstance(stats.get('shelfCount'), (int, float)) else 0,
+                'wifiOnly': stats.get('wifiOnly') is True,
+                'net': label(stats.get('net'), 10),
+                'cacheBooks': clean_books,
+                'at': int(time.time() * 1000),
+            }
+
         saved = 0
         for e in entries:
             if not isinstance(e, dict):
@@ -319,6 +430,8 @@ class Handler(BaseHTTPRequestHandler):
             # 服务器上改过的名字要保住：手机每次上报都会带自己的 deviceName
             #（没改过就是型号），不特殊处理的话，改完第一次上报就被冲回去了。
             old_meta = read_meta(device)
+            if not meta.get('stats') and old_meta.get('stats'):
+                meta['stats'] = old_meta['stats']
             if old_meta.get('renamedAt'):
                 meta['deviceName'] = old_meta.get('deviceName') or meta['deviceName']
                 meta['renamedAt'] = old_meta['renamedAt']
@@ -332,6 +445,49 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._authed():
             return self._json(401, {'ok': False, 'error': 'unauthorized'})
+        # ---- 家属下发远程指令 ----
+        # 设备每 10 秒轮询一次 /remote，拿到 id 比上次大的就执行。
+        # 只支持两种动作：resume（回到某书某回某秒）/ pause（先停下）。
+        if path == '/remote':
+            payload = self._read_json()
+            if not isinstance(payload, dict):
+                return self._json(400, {'ok': False, 'error': 'bad json'})
+            device = safe_id(payload.get('device'))
+            if not device:
+                return self._json(400, {'ok': False, 'error': 'bad device'})
+            action = label(payload.get('action'), 12) or 'resume'
+            if action not in ('resume', 'pause'):
+                return self._json(400, {'ok': False, 'error': 'bad action'})
+            book = payload.get('book')
+            if not isinstance(book, dict):
+                book = {}
+            try:
+                idx = int(payload.get('chapterIndex') or 0)
+            except (TypeError, ValueError):
+                idx = 0
+            try:
+                pos = int(payload.get('positionMs') or 0)
+            except (TypeError, ValueError):
+                pos = 0
+            now = int(time.time() * 1000)
+            cmd = {
+                'id': now,
+                'action': action,
+                'book': {
+                    'id': label(book.get('id'), 60),
+                    'source': label(book.get('source'), 10),
+                    'title': label(book.get('title'), 80),
+                },
+                'chapterIndex': max(0, min(idx, 5000)),
+                'positionMs': max(0, min(pos, 24 * 3600 * 1000)),
+                'note': label(payload.get('note'), 60),
+                'createdAt': now,
+                'applied': None,
+            }
+            write_json_file(os.path.join(REMOTE_DIR, device + '.json'), cmd)
+            print('remote command -> %s: %s' % (device, cmd['action']), flush=True)
+            return self._json(200, {'ok': True, 'command': cmd})
+
         if path != '/catalog':
             return self._json(404, {'ok': False, 'error': 'not found'})
 
@@ -388,6 +544,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._list()
         if path == '/catalog':
             return self._catalog_get()
+        if path == '/state':
+            device = self._device_arg()
+            if not device:
+                return self._json(400, {'ok': False, 'error': 'bad device'})
+            doc = read_json_file(os.path.join(STATE_DIR, device + '.json'), {})
+            return self._json(200, {'ok': True, 'device': device,
+                                    'state': doc.get('state'),
+                                    'updatedAt': doc.get('updatedAt') or 0,
+                                    'history': doc.get('history') or []})
+        if path == '/remote':
+            device = self._device_arg()
+            if not device:
+                return self._json(400, {'ok': False, 'error': 'bad device'})
+            doc = read_json_file(os.path.join(REMOTE_DIR, device + '.json'), None)
+            return self._json(200, {'ok': True, 'device': device,
+                                    'command': doc if isinstance(doc, dict) else None})
         if path == '/tail':
             return self._tail()
         if path == '/export':
@@ -433,6 +605,7 @@ class Handler(BaseHTTPRequestHandler):
                     'manufacturer': meta.get('manufacturer') or '',
                     'versionName': meta.get('versionName') or '',
                     'versionCode': meta.get('versionCode'),
+                    'stats': meta.get('stats'),
                     'lastSeen': meta.get('lastSeen') or 0,
                     'lastAt': last,
                     'count': count,

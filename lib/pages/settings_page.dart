@@ -25,6 +25,7 @@ import 'catalog_page.dart';
 import 'log_page.dart';
 import 'nas_settings_page.dart';
 import 'quark_login_page.dart';
+import 'remote_page.dart';
 import 'setup_page.dart';
 import '../widgets/update_prompt.dart';
 
@@ -362,6 +363,25 @@ class _SettingsPageState extends State<SettingsPage> {
                       ),
                       const SizedBox(height: 22),
 
+                      _section('远程（家属用）'),
+                      BigRow(
+                        title: '远程恢复',
+                        icon: Icons.settings_remote_rounded,
+                        value: '把老人的播放拉回原位',
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const RemotePage()),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 4),
+                        child: Text(
+                          '老人误触跳走之后，在这里挑一个"误触之前"的时间点，'
+                          '他手机上大约 10 秒内回到那儿。',
+                          style: TextStyle(fontSize: 15, height: 1.55, color: TingColors.muted),
+                        ),
+                      ),
+                      const SizedBox(height: 22),
                       _section('手机存储'),
                       BigRow(
                         title: '听过的声音占空间',

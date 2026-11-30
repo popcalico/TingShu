@@ -7,7 +7,6 @@ import '../services/cache/cache_engine.dart';
 import '../services/app_log.dart';
 import '../services/library.dart';
 import '../widgets/common.dart';
-import '../widgets/recommend_flow.dart';
 import 'add_page.dart';
 import 'book_page.dart';
 
@@ -145,11 +144,9 @@ class _ShelfPageState extends State<ShelfPage> {
                         )
                       : ListView.separated(
                           padding: const EdgeInsets.fromLTRB(T.pagePad, 0, T.pagePad, 16),
-                          // 编辑时不再显示"推荐一本"，免得误点
-                          itemCount: shelf.length + (_editing ? 0 : 1),
+                          itemCount: shelf.length,
                           separatorBuilder: (_, __) => const SizedBox(height: 12),
                           itemBuilder: (context, i) {
-                            if (!_editing && i == shelf.length) return const _RecommendRow();
                             final it = shelf[i];
                             return _row(it);
                           },
@@ -300,57 +297,5 @@ class _ShelfPageState extends State<ShelfPage> {
     if (it.chapter == null) return it.book.subtitle;
     final pct = (it.bookProgress * 100).round();
     return '听到第 ${it.chapterIndex + 1} 回　$pct%';
-  }
-}
-
-/// 书架列表末尾的"推荐一本"。
-class _RecommendRow extends StatelessWidget {
-  const _RecommendRow();
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(T.radius),
-      onTap: () => startRecommend(context),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: TingColors.primarySoft,
-          borderRadius: BorderRadius.circular(T.radius),
-          border: Border.all(color: TingColors.primary.withValues(alpha: 0.4), width: 1.5),
-        ),
-        child: const Row(
-          children: [
-            SizedBox(
-              width: 76,
-              child: Icon(Icons.auto_awesome_rounded, size: 40, color: TingColors.primary),
-            ),
-            SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '推荐一本',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                      color: TingColors.primary,
-                    ),
-                  ),
-                  SizedBox(height: 4),
-                  Text(
-                    '帮你找一部没听过的',
-                    style: TextStyle(fontSize: 16, color: TingColors.muted),
-                  ),
-                ],
-              ),
-            ),
-            Icon(Icons.chevron_right_rounded, size: 30, color: TingColors.muted),
-          ],
-        ),
-      ),
-    );
   }
 }

@@ -5,8 +5,11 @@ import 'package:flutter/services.dart';
 
 import '../core/theme/ting_theme.dart';
 import '../services/app_log.dart';
+import '../services/cache/cache_engine.dart';
+import '../services/device_stats.dart';
 import '../services/log_reporter.dart';
 import '../widgets/common.dart';
+import 'log_detail_page.dart';
 
 /// 错误色。主题里没有红色（适老化界面刻意少用），只在日志页用来标错。
 const _errColor = Color(0xFFB3261E);
@@ -329,7 +332,7 @@ class _LogPageState extends State<LogPage> {
     );
   }
 
-  Widget _entryTile(LogEntry e) {
+  Widget _entryTile(LogEntry e, {RemoteDevice? device}) {
     final color = switch (e.level) {
       LogLevel.error => _errColor,
       LogLevel.warn => TingColors.warn,
@@ -339,7 +342,21 @@ class _LogPageState extends State<LogPage> {
     final mm = e.at.minute.toString().padLeft(2, '0');
     final ss = e.at.second.toString().padLeft(2, '0');
 
-    return Container(
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      // 点进去看进阶内容：版本 / 存储 / 缓存清单 / 全部字段
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => LogDetailPage(
+            entry: e,
+            device: device,
+            deviceLabel: device == null ? null : (device.deviceName.isNotEmpty
+                ? device.deviceName
+                : device.model),
+          ),
+        ),
+      ),
+      child: Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
@@ -388,6 +405,7 @@ class _LogPageState extends State<LogPage> {
             ),
           ],
         ],
+      ),
       ),
     );
   }
@@ -450,7 +468,8 @@ class _LogPageState extends State<LogPage> {
                 : ListView.builder(
                     padding: const EdgeInsets.fromLTRB(T.pagePad, 0, T.pagePad, 16),
                     itemCount: _remoteEntries.length,
-                    itemBuilder: (_, i) => _entryTile(_remoteEntries[i]),
+                    itemBuilder: (_, i) =>
+                        _entryTile(_remoteEntries[i], device: _selected),
                   ),
           ),
         ],
@@ -514,8 +533,20 @@ class _LogPageState extends State<LogPage> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '${d.versionName} · ${d.count} 条 · ${_ago(d.lastAt)}',
+                        '${d.versionName}'
+                        '${d.versionCode > 0 ? '(${d.versionCode})' : ''}'
+                        ' · ${d.count} 条 · ${_ago(d.lastAt)}',
                         style: const TextStyle(fontSize: 15, color: TingColors.muted),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        // 版本 + 装机占用：家属一眼看出"他那台还是旧版"
+                        '缓存 ${fmtBytes(DeviceStats.intOf(d.stats, 'cacheBytes'))}'
+                        '${DeviceStats.intOf(d.stats, 'cacheCount') > 0 ? ' · ${DeviceStats.intOf(d.stats, 'cacheCount')} 回' : ''}'
+                        '${DeviceStats.intOf(d.stats, 'shelfCount') > 0 ? ' · 书架 ${DeviceStats.intOf(d.stats, 'shelfCount')} 部' : ''}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13, color: TingColors.muted),
                       ),
                       const SizedBox(height: 2),
                       Text(
