@@ -94,7 +94,7 @@ class _SourcesPageState extends State<SourcesPage> {
                   ),
                   const SizedBox(height: 26),
 
-                  const _Section('家里的 NAS（测试版）'),
+                  const _Section('家里的 NAS'),
                   BigRow(
                     title: '连接状态',
                     icon: Icons.dns_rounded,

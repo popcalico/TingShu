@@ -5,7 +5,7 @@ import '../services/nas/nas_source.dart';
 import '../services/nas/webdav_client.dart';
 import '../widgets/common.dart';
 
-/// 家里的 NAS 设置页（家属用，只在测试版出现）。
+/// 家里的 NAS 设置页（家属用，入口在 设置 → 远程评书链接）。
 ///
 /// 三件事：地址、账号、评书文件夹。填完点"测试连接"能立刻知道
 /// 是地址错、账号错，还是 NAS 上根本没开 WebDAV。

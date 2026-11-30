@@ -17,11 +17,9 @@ import '../services/network_guard.dart';
 import '../services/notify_permission.dart';
 import '../services/play_diagnose.dart';
 import '../services/quark/quark_api.dart';
-import '../services/recommend_catalog.dart';
 import '../services/update_service.dart';
 import '../widgets/common.dart';
 import '../widgets/update_prompt.dart';
-import 'catalog_page.dart';
 import 'log_page.dart';
 import 'setup_page.dart';
 
@@ -42,7 +40,6 @@ class _AdvancedPageState extends State<AdvancedPage> {
     super.initState();
     _refreshPerms();
     _refreshBackup();
-    _refreshCatalog();
   }
 
   // ---------- 权限 ----------
@@ -411,24 +408,6 @@ class _AdvancedPageState extends State<AdvancedPage> {
 
   // ---------- 调试 ----------
 
-  int _catalogCount = 0;
-  bool _catalogDirty = false;
-
-  Future<void> _refreshCatalog() async {
-    final cat = RecommendCatalog.instance;
-    await cat.load();
-    if (!mounted) return;
-    setState(() {
-      _catalogCount = cat.count;
-      _catalogDirty = cat.dirty;
-    });
-  }
-
-  String get _catalogText {
-    if (_catalogCount == 0) return '还没有名录';
-    return _catalogDirty ? '$_catalogCount 条 · 未同步' : '$_catalogCount 条';
-  }
-
   /// 挑一本"最可能是出问题的那本"：正在播的 → 最近听的 → 书架第一本。
   Future<void> _diagnosePlay() async {
     final p = TingPlayer.instance;
@@ -590,7 +569,6 @@ class _AdvancedPageState extends State<AdvancedPage> {
   @override
   Widget build(BuildContext context) {
     final cache = CacheEngine.instance;
-    final beta = UpdateService.instance.channel == UpdateChannel.beta;
 
     return Scaffold(
       body: SafeArea(
@@ -700,16 +678,14 @@ class _AdvancedPageState extends State<AdvancedPage> {
                         }
                       },
                     ),
-                    if (beta) ...[
-                      const SizedBox(height: 10),
-                      BigRow(
-                        title: '媒体控件自检',
+                    const SizedBox(height: 10),
+                    BigRow(
+                      title: '媒体控件自检',
                         icon: Icons.health_and_safety_outlined,
-                        value: (_check?.ok ?? false) ? '正常' : '点一下检查',
-                        valueColor: (_check?.ok ?? false) ? TingColors.done : TingColors.warn,
-                        onTap: _mediaCheck,
-                      ),
-                    ],
+                      value: (_check?.ok ?? false) ? '正常' : '点一下检查',
+                      valueColor: (_check?.ok ?? false) ? TingColors.done : TingColors.warn,
+                      onTap: _mediaCheck,
+                    ),
                     const SizedBox(height: 10),
                     BigRow(
                       title: '允许后台一直播放',
@@ -734,61 +710,44 @@ class _AdvancedPageState extends State<AdvancedPage> {
                         _refreshPerms();
                       },
                     ),
-                    if (beta) ...[
-                      const SizedBox(height: 22),
-                      _section('调试（只在测试版显示）'),
-                      BigRow(
-                        title: '推荐名录',
-                        icon: Icons.list_alt_rounded,
-                        value: _catalogText,
-                        valueColor: _catalogDirty
-                            ? TingColors.warn
-                            : (_catalogCount > 0 ? TingColors.done : TingColors.warn),
-                        onTap: () async {
-                          await Navigator.of(context).push(
-                            MaterialPageRoute(builder: (_) => const CatalogPage()),
-                          );
-                          await _refreshCatalog();
-                        },
+                    const SizedBox(height: 22),
+                    _section('调试'),
+                    BigRow(
+                      title: '设备日志',
+                      icon: Icons.receipt_long_rounded,
+                      value: '看老人做了什么',
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const LogPage()),
                       ),
-                      const SizedBox(height: 10),
-                      BigRow(
-                        title: '设备日志',
-                        icon: Icons.receipt_long_rounded,
-                        value: '看老人做了什么',
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => const LogPage()),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      BigRow(
-                        title: '重新做一遍初始设置',
-                        icon: Icons.restart_alt_rounded,
-                        value: Library.instance.setupDone ? '已配置' : '未完成',
-                        onTap: () async {
-                          await Library.instance.resetSetup();
-                          if (!mounted) return;
-                          Navigator.of(context).push(
-                            MaterialPageRoute(builder: (_) => const SetupPage()),
-                          );
-                        },
-                      ),
-                      const SizedBox(height: 10),
-                      BigRow(
-                        title: '播放诊断',
-                        icon: Icons.troubleshoot_rounded,
-                        value: '点一下检查',
-                        onTap: _diagnosePlay,
-                      ),
-                      const SizedBox(height: 10),
-                      BigRow(
-                        title: '清除全部数据',
-                        icon: Icons.delete_forever_rounded,
-                        value: '模拟新机',
-                        valueColor: TingColors.warn,
-                        onTap: _wipeAll,
-                      ),
-                    ],
+                    ),
+                    const SizedBox(height: 10),
+                    BigRow(
+                      title: '重新做一遍初始设置',
+                      icon: Icons.restart_alt_rounded,
+                      value: Library.instance.setupDone ? '已配置' : '未完成',
+                      onTap: () async {
+                        await Library.instance.resetSetup();
+                        if (!mounted) return;
+                        Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const SetupPage()),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    BigRow(
+                      title: '播放诊断',
+                      icon: Icons.troubleshoot_rounded,
+                      value: '点一下检查',
+                      onTap: _diagnosePlay,
+                    ),
+                    const SizedBox(height: 10),
+                    BigRow(
+                      title: '清除全部数据',
+                      icon: Icons.delete_forever_rounded,
+                      value: '模拟新机',
+                      valueColor: TingColors.warn,
+                      onTap: _wipeAll,
+                    ),
                   ],
                 ),
               ),

@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 
 import '../core/theme/ting_theme.dart';
 import '../services/library.dart';
+import '../services/recommend_catalog.dart';
 import '../services/nas/nas_source.dart';
 import '../services/network_guard.dart';
 import '../services/quark/quark_api.dart';
 import '../services/update_service.dart';
 import '../widgets/common.dart';
 import 'advanced_page.dart';
+import 'catalog_page.dart';
 import 'network_settings_page.dart';
 import 'remote_page.dart';
 import 'sources_page.dart';
@@ -35,6 +37,7 @@ class _SettingsPageState extends State<SettingsPage> {
     // QuarkApi / NasSource 不是 ChangeNotifier，靠"从子页返回时 setState"刷新
     Library.instance.addListener(_onChanged);
     NetworkGuard.instance.addListener(_onChanged);
+    _refreshCatalog();
   }
 
   void _onChanged() {
@@ -46,6 +49,25 @@ class _SettingsPageState extends State<SettingsPage> {
     Library.instance.removeListener(_onChanged);
     NetworkGuard.instance.removeListener(_onChanged);
     super.dispose();
+  }
+
+  /// 推荐名录：本地有几条、有没有改了没同步
+  int _catalogCount = 0;
+  bool _catalogDirty = false;
+
+  Future<void> _refreshCatalog() async {
+    final cat = RecommendCatalog.instance;
+    await cat.load();
+    if (!mounted) return;
+    setState(() {
+      _catalogCount = cat.count;
+      _catalogDirty = cat.dirty;
+    });
+  }
+
+  String get _catalogText {
+    if (_catalogCount == 0) return '还没有名录';
+    return _catalogDirty ? '$_catalogCount 条 · 未同步' : '$_catalogCount 条';
   }
 
   /// 一句话概括"书从哪儿来"：两个都配了就说两个。
@@ -86,6 +108,31 @@ class _SettingsPageState extends State<SettingsPage> {
                       );
                       if (mounted) setState(() {});
                     },
+                  ),
+                  const SizedBox(height: 22),
+
+                  _section('推荐'),
+                  BigRow(
+                    title: '推荐名录',
+                    icon: Icons.list_alt_rounded,
+                    value: _catalogText,
+                    valueColor: _catalogDirty
+                        ? TingColors.warn
+                        : (_catalogCount > 0 ? TingColors.done : TingColors.warn),
+                    onTap: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const CatalogPage()),
+                      );
+                      await _refreshCatalog();
+                    },
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8, left: 4),
+                    child: Text(
+                      '「推荐一本」给老人挑书的顺序，就按这份名录走。'
+                      '可以在这台手机上改、排序，再同步给所有手机。',
+                      style: TextStyle(fontSize: 15, height: 1.5, color: TingColors.muted),
+                    ),
                   ),
                   const SizedBox(height: 22),
 

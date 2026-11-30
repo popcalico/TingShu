@@ -14,7 +14,7 @@
 | 项 | 值 |
 |---|---|
 | 标准线 stable | **1.1.35（versionCode 39）**（2026-11-29 转正） |
-| 测试线 beta | **1.1.39（versionCode 43）** |
+| 测试线 beta | **1.1.40（versionCode 44）** |
 | 包名 / 签名 | `cn.tingshu.app` / `CN=TingShu`（`android/app/tingshu-release.jks`） |
 | 仓库 | https://github.com/popcalico/TingShu （public） |
 | 工程根 | `E:\pingshu\src`（git 仓库）；`E:\pingshu\安装包` 归档；`E:\pingshu\签名备份` |
@@ -89,6 +89,7 @@ TS_HOST=... TS_PWD=... python tools/deploy_server.py --stable   # 单独推标�
 | 41 | 1.1.37 | 11-30 | beta | 修缓存清单"已缓存回数"显示 0（字段名 count/cached 不一致） |
 | 42 | 1.1.38 | 11-30 | beta | 首页=播放页；菜单只留书架/设置；书架收拢添加·推荐·历史；设置压成 4 行（链接/网络/远程/高级） |
 | 43 | 1.1.39 | 11-30 | beta | 清掉 1.1.38 引入的 8 个 lint 告警（analyze 归零） |
+| 44 | 1.1.40 | 11-30 | beta | 推荐名录独立到设置首页；设置不再按标准/测试线区分内容（NAS、调试常显） |
 
 > 标记"内部迭代"的版本：当时为了联调连续 bump 了几次 build 号，没有面向用户的发布说明。
 > 代码层面的改动已合并进后续正式版本的描述里。
@@ -559,6 +560,25 @@ NDK 28.2 需手动装 · 依赖走国内镜像（`env.sh` 里 `PUB_HOSTED_URL` /
 
 **核查**：`flutter analyze` 无 error/warning；108 单测全绿；
 模拟器逐页截图确认（首页/菜单/书架/设置/链接/网络/高级）、启动后按播放能出声。
+
+### 1.1.40（44）· 11-30 · 推荐名录独立 + 设置不再分线
+
+**推荐名录从「高级」提到设置首页**
+
+- 设置 → 推荐 → 推荐名录（显示条数 / 未同步），点进去还是原来的 `CatalogPage`
+- 一行说明："「推荐一本」给老人挑书的顺序就按这份名录走，可以在这台手机上改、排序，再同步"
+- `advanced_page.dart` 里名录相关的状态与方法（`_catalogCount/_catalogDirty/_refreshCatalog/_catalogText`）整体搬走
+
+**不再按标准线/测试线隐藏设置项**
+
+- 删掉 `advanced_page` 里的 `beta` 判断：
+  - 「媒体控件自检」常显（原来只在测试版）
+  - 「调试」整块常显（设备日志、重做初始设置、播放诊断、清除全部数据），标题去掉"（只在测试版显示）"
+- `add_page`：NAS 入口常显，删掉"标准版就退回网盘页"的逻辑
+- `sources_page`：分区改名"家里的 NAS"（去掉"（测试版）"）
+- 结果：两条线的包内容一致，只有"更新通道"这一项还保留线别的意义
+
+**核查**：analyze 0 error/warning；108 单测全绿；模拟器确认设置首页 5 项、高级页无推荐名录且调试常显。
 
 ---
 

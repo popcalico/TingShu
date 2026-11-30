@@ -10,7 +10,6 @@ import '../services/network_guard.dart';
 import '../services/nas/nas_source.dart';
 import '../services/quark/quark_api.dart';
 import '../services/quark/quark_source.dart';
-import '../services/update_service.dart';
 import '../widgets/common.dart';
 import 'book_page.dart';
 import 'nas_settings_page.dart';
@@ -53,11 +52,6 @@ class _AddPageState extends State<AddPage> {
   void initState() {
     super.initState();
     _mode = Library.instance.source;
-    // NAS 还是测试版功能：标准版里就算上次选过，也退回网盘页
-    if (_mode == TingSource.nas &&
-        UpdateService.instance.channel != UpdateChannel.beta) {
-      _mode = TingSource.quark;
-    }
     if (_mode == TingSource.quark) _loadQuark();
     if (_mode == TingSource.nas) _loadNas();
   }
@@ -309,21 +303,19 @@ class _AddPageState extends State<AddPage> {
               },
             ),
           ),
-          if (UpdateService.instance.channel == UpdateChannel.beta) ...[
-            const SizedBox(width: 10),
-            Expanded(
-              child: _ModeButton(
-                label: '家里的 NAS',
-                active: _mode == TingSource.nas,
-                onTap: () {
-                  final again = _mode == TingSource.nas;
-                  setState(() => _mode = TingSource.nas);
-                  Library.instance.setSource(TingSource.nas);
-                  _loadNas(force: again);
-                },
-              ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: _ModeButton(
+              label: '家里的 NAS',
+              active: _mode == TingSource.nas,
+              onTap: () {
+                final again = _mode == TingSource.nas;
+                setState(() => _mode = TingSource.nas);
+                Library.instance.setSource(TingSource.nas);
+                _loadNas(force: again);
+              },
             ),
-          ],
+          ),
           const SizedBox(width: 10),
           Expanded(
             child: _ModeButton(
