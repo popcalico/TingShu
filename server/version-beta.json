@@ -1,8 +1,8 @@
 {
-  "versionCode": 42,
-  "versionName": "1.1.38",
+  "versionCode": 43,
+  "versionName": "1.1.39",
   "url": "https://ali.popcalico.top/tingshu/tingshu-beta.apk",
-  "size": 38710462,
-  "notes": "打开就是播放页；菜单只留书架/设置；书架收拢添加·推荐·历史；设置压成 4 行（链接/网络/远程/高级）",
+  "size": 38710600,
+  "notes": "首页=播放页；菜单只留书架/设置；书架收拢添加/推荐/历史；设置压成 4 行（链接/网络/远程/高级）",
   "force": false
 }

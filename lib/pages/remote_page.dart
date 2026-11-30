@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 
 import '../core/network/guard_interceptor.dart';
 import '../core/theme/ting_theme.dart';
-import '../services/app_log.dart';
 import '../services/log_reporter.dart';
 import '../services/network_guard.dart';
 import '../services/remote_service.dart';
@@ -275,7 +274,6 @@ class _RemotePageState extends State<RemotePage> {
   }
 
   Widget _deviceDetail() {
-    final d = _selected!;
     final st = _state;
     final cmd = _command;
     final applied = _asMap(cmd?['applied']);

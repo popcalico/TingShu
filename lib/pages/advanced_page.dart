@@ -454,8 +454,8 @@ class _AdvancedPageState extends State<AdvancedPage> {
       chapter = pick.chapter ?? pick.book.chapters.first;
     }
 
-    final targetBook = book!;
-    final targetChapter = chapter!;
+    final targetBook = book;
+    final targetChapter = chapter;
     // 注意：这里不能 await——等待框要一直挂着，直到诊断跑完再手动 pop。
     unawaited(showDialog<void>(
       context: context,

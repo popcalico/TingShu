@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../core/theme/ting_theme.dart';
-import '../models/ting.dart';
 import '../player/ting_player.dart';
 import '../services/history.dart';
 import '../services/library.dart';

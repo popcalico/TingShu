@@ -10,7 +10,6 @@ import '../services/network_guard.dart';
 import '../services/recommend.dart';
 import '../widgets/common.dart';
 import '../widgets/home_extras.dart';
-import '../widgets/recommend_flow.dart';
 import '../widgets/root_menu.dart';
 import 'shelf_page.dart';
 

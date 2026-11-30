@@ -14,7 +14,7 @@
 | 项 | 值 |
 |---|---|
 | 标准线 stable | **1.1.35（versionCode 39）**（2026-11-29 转正） |
-| 测试线 beta | **1.1.38（versionCode 42）** |
+| 测试线 beta | **1.1.39（versionCode 43）** |
 | 包名 / 签名 | `cn.tingshu.app` / `CN=TingShu`（`android/app/tingshu-release.jks`） |
 | 仓库 | https://github.com/popcalico/TingShu （public） |
 | 工程根 | `E:\pingshu\src`（git 仓库）；`E:\pingshu\安装包` 归档；`E:\pingshu\签名备份` |
@@ -88,6 +88,7 @@ TS_HOST=... TS_PWD=... python tools/deploy_server.py --stable   # 单独推标�
 | 40 | 1.1.36 | 11-30 | beta | 主界面只留播放；推荐收进菜单；日志详情带版本/存储/缓存清单；**远程恢复**；联网判断即时 |
 | 41 | 1.1.37 | 11-30 | beta | 修缓存清单"已缓存回数"显示 0（字段名 count/cached 不一致） |
 | 42 | 1.1.38 | 11-30 | beta | 首页=播放页；菜单只留书架/设置；书架收拢添加·推荐·历史；设置压成 4 行（链接/网络/远程/高级） |
+| 43 | 1.1.39 | 11-30 | beta | 清掉 1.1.38 引入的 8 个 lint 告警（analyze 归零） |
 
 > 标记"内部迭代"的版本：当时为了联调连续 bump 了几次 build 号，没有面向用户的发布说明。
 > 代码层面的改动已合并进后续正式版本的描述里。

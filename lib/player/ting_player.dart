@@ -66,7 +66,6 @@ class TingPlayer extends ChangeNotifier {
   /// mpv 报错次数。流播时一旦报错（403/链接过期/格式不支持），
   /// 立刻转"下载完再播"，不用干等 8 秒。
   int _mediaErrorCount = 0;
-  String? _lastMediaError;
 
   // ---- 对外只读状态 ----
 
@@ -118,7 +117,6 @@ class TingPlayer extends ChangeNotifier {
       // 本地文件读不出来才算错；单集失败不该让整个应用报错，
       // 但要把次数记下来，让"边播边存"的兜底逻辑尽快接管。
       debugPrint('[player] media error: $e');
-      _lastMediaError = '$e';
       _mediaErrorCount++;
     });
     AudioFocus.instance.events.listen(_onFocusEvent);
