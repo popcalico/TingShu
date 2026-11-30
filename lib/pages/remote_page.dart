@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../core/network/guard_interceptor.dart';
 import '../core/theme/ting_theme.dart';
+import '../services/device_stats.dart';
 import '../services/log_reporter.dart';
 import '../services/network_guard.dart';
 import '../services/remote_service.dart';
@@ -158,6 +159,129 @@ class _RemotePageState extends State<RemotePage> {
       showTip(context, '下发失败：${'$e'.replaceFirst('Exception: ', '')}',
           duration: const Duration(seconds: 6));
     }
+  }
+
+  /// 推送指定的一本书：从这台手机的**书架清单**里挑（1.1.41 起随心跳上报）。
+  ///
+  /// 原来只能推"最近听过"里的书，家属想换一本没听过的就没路走。
+  Future<void> _pickBookToPush() async {
+    final d = _selected;
+    if (d == null) return;
+    final shelf = DeviceStats.shelfOf(d.stats);
+    if (shelf.isEmpty) {
+      showTip(
+        context,
+        '这台手机还没上报书架。让老人打开一次新版 App（1.1.41+），或直接用上面的时间线恢复。',
+        duration: const Duration(seconds: 6),
+      );
+      return;
+    }
+
+    final picked = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('推送哪一本？', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+        content: SizedBox(
+          width: double.maxFinite,
+          height: 420,
+          child: ListView.separated(
+            itemCount: shelf.length,
+            separatorBuilder: (_, __) => const Divider(height: 1),
+            itemBuilder: (_, i) {
+              final b = shelf[i];
+              return ListTile(
+                title: Text(
+                  '《${b['title'] ?? ''}》',
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  '${b['author'] ?? ''}'
+                  '${DeviceStats.intOf(b, 'count') > 0 ? ' · ${DeviceStats.intOf(b, 'count')} 回' : ''}',
+                  style: const TextStyle(fontSize: 14),
+                ),
+                onTap: () => Navigator.pop(ctx, b),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+
+    final plan = await _askWhereToStart(picked);
+    if (plan == null || !mounted) return;
+    await _send(
+      {
+        'bookId': '${picked['id'] ?? ''}',
+        'source': '${picked['source'] ?? ''}',
+        'title': '${picked['title'] ?? ''}',
+        'chapterIndex': plan.$1,
+        'positionMs': plan.$2,
+      },
+    );
+  }
+
+  /// 从第几回、第几秒开始。默认从头（回目留空 = 第 1 回）。
+  Future<(int, int)?> _askWhereToStart(Map<String, dynamic> book) async {
+    final total = DeviceStats.intOf(book, 'count');
+    final chapterCtrl = TextEditingController(text: '1');
+    final minuteCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          '《${book['title'] ?? ''}》',
+          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              total > 0 ? '这本书共 $total 回' : '回目数未知',
+              style: const TextStyle(fontSize: 16, height: 1.5, color: TingColors.muted),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: chapterCtrl,
+              keyboardType: TextInputType.number,
+              style: const TextStyle(fontSize: 20),
+              decoration: const InputDecoration(
+                labelText: '从第几回开始',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: minuteCtrl,
+              keyboardType: TextInputType.number,
+              style: const TextStyle(fontSize: 20),
+              decoration: const InputDecoration(
+                labelText: '从第几分钟开始（可留空）',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('推送', style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
+    final chapter = int.tryParse(chapterCtrl.text.trim()) ?? 1;
+    final minute = int.tryParse(minuteCtrl.text.trim()) ?? 0;
+    chapterCtrl.dispose();
+    minuteCtrl.dispose();
+    if (ok != true) return null;
+    final idx = (chapter - 1).clamp(0, total > 0 ? total - 1 : 9999);
+    return (idx, (minute * 60 * 1000).clamp(0, 24 * 3600 * 1000));
   }
 
   @override
@@ -324,6 +448,16 @@ class _RemotePageState extends State<RemotePage> {
                           padding: const EdgeInsets.symmetric(vertical: 12),
                         ),
                         child: const Text('远程暂停', style: TextStyle(fontSize: 17)),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: _pickBookToPush,
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        child: const Text('推送一本', style: TextStyle(fontSize: 17)),
                       ),
                     ),
                   ],

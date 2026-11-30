@@ -1,8 +1,8 @@
 {
-  "versionCode": 44,
-  "versionName": "1.1.40",
+  "versionCode": 45,
+  "versionName": "1.1.41",
   "url": "https://ali.popcalico.top/tingshu/tingshu-beta.apk",
-  "size": 38707036,
-  "notes": "推荐名录独立到设置首页；设置不再按标准/测试线区分内容（NAS、调试常显）",
+  "size": 38732668,
+  "notes": "修最近听过每回重复；远程可推指定书（带整份回目）；测试线播放页加推到别的手机",
   "force": false
 }

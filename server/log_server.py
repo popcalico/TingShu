@@ -99,6 +99,30 @@ def write_json_file(path: str, obj):
     os.replace(tmp, path)
 
 
+def collapse_history(hist) -> list:
+    """把"同一本书同一回"的连续心跳压成一条（保留最新）。
+
+    老数据里每一回都留着两条（准备一条、出声一条），1.1.41 之前的心跳还会
+    每 30 秒追加一条。这里在**读取时**统一折叠：不管历史里存的是什么，
+    家属看到的时间线每回只有一行。
+    """
+    if not isinstance(hist, list):
+        return []
+    out = []
+    for row in hist:
+        if not isinstance(row, dict):
+            continue
+        st = row.get('state') if isinstance(row.get('state'), dict) else {}
+        key = (st.get('bookId'), st.get('source'), st.get('chapterIndex'))
+        if out:
+            prev = out[-1].get('state') or {}
+            if (prev.get('bookId'), prev.get('source'), prev.get('chapterIndex')) == key:
+                out[-1] = row          # 合并：只留最新那条（位置/时间都更新）
+                continue
+        out.append(row)
+    return out
+
+
 def read_meta(device: str) -> dict:
     p = os.path.join(DATA, device, 'device.json')
     try:
@@ -307,7 +331,20 @@ class Handler(BaseHTTPRequestHandler):
             hist = doc.get('history')
             if not isinstance(hist, list):
                 hist = []
-            hist.append({'at': now, 'state': clean})
+            # 同一本书、同一回连续心跳（播放/暂停/30 秒一次）**合并成一条**：
+            # 原来每一回都会留两条（开始一条、出声一条），家属看到的时间线
+            # 每本书都是重复的，挑"恢复到哪儿"时很难选。
+            last = hist[-1] if hist else None
+            same = (isinstance(last, dict)
+                    and isinstance(last.get('state'), dict)
+                    and last['state'].get('bookId') == clean.get('bookId')
+                    and last['state'].get('source') == clean.get('source')
+                    and last['state'].get('chapterIndex') == clean.get('chapterIndex'))
+            if same:
+                last['at'] = now
+                last['state'] = clean
+            else:
+                hist.append({'at': now, 'state': clean})
             hist = hist[-60:]          # 一小时内差不多够回溯
             write_json_file(os.path.join(STATE_DIR, device + '.json'),
                             {'updatedAt': now, 'state': clean, 'history': hist})
@@ -389,6 +426,22 @@ class Handler(BaseHTTPRequestHandler):
                         'total': b.get('total') if isinstance(b.get('total'), (int, float)) else 0,
                         'bytes': b.get('bytes') if isinstance(b.get('bytes'), (int, float)) else 0,
                     })
+            shelf = stats.get('shelf')
+            clean_shelf = []
+            if isinstance(shelf, list):
+                for b in shelf[:60]:
+                    if not isinstance(b, dict):
+                        continue
+                    bid = label(b.get('id'), 60)
+                    if not bid:
+                        continue
+                    clean_shelf.append({
+                        'id': bid,
+                        'source': label(b.get('source'), 10),
+                        'title': label(b.get('title'), 80),
+                        'author': label(b.get('author'), 40),
+                        'count': b.get('count') if isinstance(b.get('count'), (int, float)) else 0,
+                    })
             meta['stats'] = {
                 'versionName': label(stats.get('versionName'), 20),
                 'versionCode': stats.get('versionCode') if isinstance(stats.get('versionCode'), (int, float)) else 0,
@@ -402,6 +455,7 @@ class Handler(BaseHTTPRequestHandler):
                 'wifiOnly': stats.get('wifiOnly') is True,
                 'net': label(stats.get('net'), 10),
                 'cacheBooks': clean_books,
+                'shelf': clean_shelf,
                 'at': int(time.time() * 1000),
             }
 
@@ -470,6 +524,24 @@ class Handler(BaseHTTPRequestHandler):
             except (TypeError, ValueError):
                 pos = 0
             now = int(time.time() * 1000)
+            # book 允许带 chapters：家属"推送一本对方没有的书"时必须靠它，
+            # 只给 id 的话对方手机没法加载（也不该让它偷偷去网上搜）。
+            chapters = book.get('chapters')
+            clean_chapters = []
+            if isinstance(chapters, list):
+                for i, c in enumerate(chapters[:2000]):
+                    if not isinstance(c, dict):
+                        continue
+                    key = label(c.get('key'), 120)
+                    if not key:
+                        continue
+                    clean_chapters.append({
+                        'index': i,
+                        'key': key,
+                        'title': label(c.get('title'), 120),
+                        'durationSec': c.get('durationSec') if isinstance(c.get('durationSec'), (int, float)) else 0,
+                        'sizeBytes': c.get('sizeBytes') if isinstance(c.get('sizeBytes'), (int, float)) else 0,
+                    })
             cmd = {
                 'id': now,
                 'action': action,
@@ -477,6 +549,8 @@ class Handler(BaseHTTPRequestHandler):
                     'id': label(book.get('id'), 60),
                     'source': label(book.get('source'), 10),
                     'title': label(book.get('title'), 80),
+                    'author': label(book.get('author'), 40),
+                    'chapters': clean_chapters,
                 },
                 'chapterIndex': max(0, min(idx, 5000)),
                 'positionMs': max(0, min(pos, 24 * 3600 * 1000)),
@@ -552,7 +626,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {'ok': True, 'device': device,
                                     'state': doc.get('state'),
                                     'updatedAt': doc.get('updatedAt') or 0,
-                                    'history': doc.get('history') or []})
+                                    'history': collapse_history(doc.get('history'))})
         if path == '/remote':
             device = self._device_arg()
             if not device:

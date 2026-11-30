@@ -37,6 +37,20 @@ class DeviceStats {
       }
     } catch (_) {}
 
+    // 书架清单：家属在外面要"推一本指定的书"，得先知道老人手机上有哪些
+    final shelf = <Map<String, dynamic>>[];
+    try {
+      for (final it in lib.shelf.take(60)) {
+        shelf.add({
+          'id': it.book.id,
+          'source': it.book.source.id,
+          'title': it.book.title,
+          'author': it.book.author,
+          'count': it.book.chapters.length,
+        });
+      }
+    } catch (_) {}
+
     return {
       'versionName': log.versionName,
       'versionCode': log.versionCode,
@@ -49,6 +63,7 @@ class DeviceStats {
       'cacheLimit': cache.limitBytes,
       'cacheCount': cache.cachedTotal,
       'cacheBooks': books,
+      'shelf': shelf,
       'shelfCount': lib.shelf.length,
       'wifiOnly': lib.wifiOnly,
       'net': NetworkGuard.instance.kind.code,
@@ -62,6 +77,12 @@ class DeviceStats {
     final v = m == null ? null : m[key];
     if (v is num) return v.toInt();
     return int.tryParse('${v ?? ''}') ?? 0;
+  }
+
+  static List<Map<String, dynamic>> shelfOf(Map? m) {
+    final raw = m == null ? null : m['shelf'];
+    if (raw is! List) return const [];
+    return raw.whereType<Map>().map((e) => e.cast<String, dynamic>()).toList();
   }
 
   static List<Map<String, dynamic>> booksOf(Map? m) {

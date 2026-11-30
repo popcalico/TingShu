@@ -8,8 +8,10 @@ import '../services/cache/cache_engine.dart';
 import '../services/library.dart';
 import '../services/network_guard.dart';
 import '../services/recommend.dart';
+import '../services/update_service.dart';
 import '../widgets/common.dart';
 import '../widgets/home_extras.dart';
+import '../widgets/remote_push.dart';
 import '../widgets/root_menu.dart';
 import 'shelf_page.dart';
 
@@ -125,6 +127,11 @@ class _PlayerPageState extends State<PlayerPage> {
                         const Spacer(flex: 2),
                         if (p.state == TingState.finished) _FinishedHint(),
                         _PrevNextRow(player: p),
+                        const SizedBox(height: 6),
+                        // 只在测试线出现：家属把自己试听觉得好的这本推到老人手机。
+                        // 标准线不显示——老人误触到"推到别的手机"没有意义。
+                        if (UpdateService.instance.channel == UpdateChannel.beta)
+                          _RemotePushButton(player: p),
                         const SizedBox(height: 4),
                         _SkipBookButton(player: p),
                         const SizedBox(height: 8),
@@ -390,6 +397,32 @@ class _PlayButton extends StatelessWidget {
           size: 84,
           color: Colors.white,
         ),
+      ),
+    );
+  }
+}
+
+/// 「推到别的手机」：把正在播的这本（含回目）发给另一台设备。
+class _RemotePushButton extends StatelessWidget {
+  final TingPlayer player;
+
+  const _RemotePushButton({required this.player});
+
+  @override
+  Widget build(BuildContext context) {
+    final b = player.book;
+    if (b == null) return const SizedBox.shrink();
+    return TextButton.icon(
+      onPressed: () => showRemotePush(
+        context,
+        book: b,
+        chapterIndex: player.index,
+        positionMs: player.position.inMilliseconds,
+      ),
+      icon: const Icon(Icons.send_rounded, size: 22, color: TingColors.muted),
+      label: const Text(
+        '推到别的手机',
+        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: TingColors.muted),
       ),
     );
   }

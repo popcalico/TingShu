@@ -131,10 +131,27 @@ class RemoteService extends ChangeNotifier {
       } else {
         final book = cmd['book'] is Map ? (cmd['book'] as Map) : const {};
         final src = TingSourceLabel.parse('${book['source'] ?? ''}');
-        final item = Library.instance.find(src, '${book['id'] ?? ''}');
+        var item = Library.instance.find(src, '${book['id'] ?? ''}');
+        if (item == null && book['chapters'] is List) {
+          // 家属"推一本指定的书"会带整份回目：对方书架上没有也能直接加进来。
+          // 这是唯一允许在对方手机上新增书的路径——它不是"偷偷联网搜书"，
+          // 书名、回目都是家属明确选好的。
+          try {
+            final pushed = TingBook.fromJson({
+              'id': '${book['id'] ?? ''}',
+              'source': '${book['source'] ?? ''}',
+              'title': '${book['title'] ?? ''}',
+              'author': '${book['author'] ?? ''}',
+              'chapters': book['chapters'],
+            });
+            if (pushed.chapters.isNotEmpty) {
+              item = await Library.instance.put(pushed);
+            }
+          } catch (_) {}
+        }
         if (item == null) {
-          // 不在书架就不动老人的手机：宁可报失败，也不让它在流量下自己搜书
-          msg = '书不在书架里（${book['title'] ?? '未知'}）';
+          // 没有任何回目信息就不动老人的手机：宁可报失败，也不让它联网搜书
+          msg = '书不在书架里，且没有回目信息（${book['title'] ?? '未知'}）';
         } else {
           final chapters = item.book.chapters;
           if (chapters.isEmpty) {
@@ -213,10 +230,11 @@ class RemoteService extends ChangeNotifier {
   }
 
   void _onPlayerChanged() {
-    // 播放器每秒都会 notify（进度），这里只在"换回"或"开始/暂停"时补一次，
-    // 别把心跳发成每秒一次。
+    // 播放器每秒都会 notify（进度），这里只在**换回**时补一次。
+    // 不能把 playing 也算进 key：一开播会推两条（准备中一条、出声一条），
+    // 家属看到的"最近听过"每一回都重复。
     final p = TingPlayer.instance;
-    final key = '${p.book?.id ?? ''}|${p.index}|${p.isPlaying}';
+    final key = '${p.book?.id ?? ''}|${p.index}';
     if (key == _lastPushKey) return;
     _lastPushKey = key;
     unawaited(pushState());
