@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../core/theme/ting_theme.dart';
-import '../pages/add_page.dart';
 import '../pages/player_page.dart';
 import '../player/ting_player.dart';
 import '../services/app_log.dart';
@@ -75,54 +74,6 @@ Future<void> startRecommend(BuildContext context) async {
   // 不 await：第一次要下载，等它会让按钮"点了没反应"
   unawaited(TingPlayer.instance.open(pick.book, pick.startIndex, positionMs: 0, from: 'recommend'));
   nav.push(MaterialPageRoute(builder: (_) => const PlayerPage()));
-}
-
-/// 两个按钮：「推荐一本」大、「手动挑选」小。
-///
-/// 老人只要按上面那个；下面那个留给家属。
-class PickBookButtons extends StatelessWidget {
-  final bool compact;
-
-  const PickBookButtons({super.key, this.compact = false});
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        SizedBox(
-          width: double.infinity,
-          height: compact ? 56 : 74,
-          child: FilledButton(
-            onPressed: () => startRecommend(context),
-            child: Text(
-              '推荐一本',
-              style: TextStyle(
-                fontSize: compact ? 22 : 28,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        SizedBox(
-          width: double.infinity,
-          height: compact ? 46 : 54,
-          child: OutlinedButton(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const AddPage()),
-            ),
-            child: Text(
-              '手动挑选',
-              style: TextStyle(
-                fontSize: compact ? 18 : 21,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
 }
 
 class _PickingDialog extends StatelessWidget {

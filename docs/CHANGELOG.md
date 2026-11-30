@@ -14,7 +14,7 @@
 | 项 | 值 |
 |---|---|
 | 标准线 stable | **1.1.41（versionCode 45）**（2026-11-30 转正） |
-| 测试线 beta | **1.1.42（versionCode 46）** |
+| 测试线 beta | **1.1.43（versionCode 47）** |
 | 包名 / 签名 | `cn.tingshu.app` / `CN=TingShu`（`android/app/tingshu-release.jks`） |
 | 仓库 | https://github.com/popcalico/TingShu （public） |
 | 工程根 | `E:\pingshu\src`（git 仓库）；`E:\pingshu\安装包` 归档；`E:\pingshu\签名备份` |
@@ -92,6 +92,7 @@ TS_HOST=... TS_PWD=... python tools/deploy_server.py --stable   # 单独推标�
 | 44 | 1.1.40 | 11-30 | beta | 推荐名录独立到设置首页；设置不再按标准/测试线区分内容（NAS、调试常显） |
 | 45 | 1.1.41 | 11-30 | beta → **stable(11-30)** | 修"最近听过"每回重复两条；远程可推送指定书（带整份回目）；测试线播放页加「推到别的手机」 |
 | 46 | 1.1.42 | 11-30 | beta | 「换一本」加确认框 + 一键「换回去」；play.start 增 `from` 埋点（谁换的书） |
+| 47 | 1.1.43 | 11-30 | beta | **删掉「不喜欢这本，换一本」按钮**（确认框/撤销一并移除）；`from` 埋点补齐 next/prev/jump；清死代码与 lint |
 
 > 标记"内部迭代"的版本：当时为了联调连续 bump 了几次 build 号，没有面向用户的发布说明。
 > 代码层面的改动已合并进后续正式版本的描述里。
@@ -643,6 +644,31 @@ NDK 28.2 需手动装 · 依赖走国内镜像（`env.sh` 里 `PUB_HOSTED_URL` /
 4. 顺带：`open()` 全链路补了 `from`，书架点开、历史接着听、推荐、远程都标上了
 
 **核查**：analyze 0/0；108 单测绿；模拟器验证确认框、换回去、`from: skipBook` 已上报。
+
+### 1.1.43（47）· 11-30 · 删掉「换一本」+ 一轮代码审查
+
+**删按钮**
+
+- 播放页「不喜欢这本，换一本」整行移除，连带 233 行死代码一起删：
+  `_SkipBookButton`、`_skipBook`、`_skipToOnline`、`_SkipResult`、`_SkipLoadingDialog`
+- 1.1.42 加在它上面的确认框 /「换回去」也随之不复存在
+- 现在的播放页只有：上一回 / 下一回 /（测试线）推到别的手机 / 缓存说明
+- 代价（明确记一下）：书架里只有一本书、且听完了的时候，原来那条
+  "去网上找一本"的兜底没了，只剩「去书架换一本」进书架
+
+**审查发现并修掉的问题**
+
+| # | 问题 | 处理 |
+|---|---|---|
+| 1 | `next/previous/jumpTo` 直接走 `_playCurrent`，`_openFrom` 会串味——按「下一回」打出来的 `play.start` 可能标着 `from: remote` | 三个方法各自置 `next/prev/jump` |
+| 2 | `stop()` 后 `_needsOpen`/`_openFrom` 残留；若置 `true` 会拿已清零的 `_position` 从头播 | 置 `false` + 清空 `_openFrom`，仍走 `item.positionMs` 续播 |
+| 3 | `PickBookButtons` 已无引用（上一版把最后用处换成了「去书架换一本」） | 删除，`recommend_flow` 去掉连带导入 |
+| 4 | `log_detail_page`：插值多余花括号、`if (child != null) child` | 改成 `($verCode)` 和 `?child` |
+| 5 | `advanced_page`「重新做一遍初始设置」用了 `mounted` 而不是 `context.mounted`（跨 async 用 context） | 改 `context.mounted` |
+| 6 | 设置页出现「高级」分区标题 + 同名「高级」行 | 去掉标题，只留一行 |
+| 7 | 上一轮 `sed` 失败留下的临时文件 `lib/pages/sedSnLdUa` 被误提交 | 删除 |
+
+**核查**：`flutter analyze` 0 error / 0 warning；108 单测全绿。
 
 ---
 

@@ -257,6 +257,8 @@ class TingPlayer extends ChangeNotifier {
     if (!hasNext) return;
     AppLog.instance.event('play.next', '点了下一回');
     _index++;
+    // 换回也要重设来源，否则 play.start 会带着上一次的 from（远程/推荐…）
+    _openFrom = 'next';
     await _playCurrent();
   }
 
@@ -264,6 +266,7 @@ class TingPlayer extends ChangeNotifier {
     if (!hasPrev) return;
     AppLog.instance.event('play.prev', '点了上一回');
     _index--;
+    _openFrom = 'prev';
     await _playCurrent();
   }
 
@@ -273,6 +276,7 @@ class TingPlayer extends ChangeNotifier {
     if (b == null || index < 0 || index >= b.chapters.length) return;
     AppLog.instance.event('play.jump', '选了第 ${index + 1} 回');
     _index = index;
+    _openFrom = 'jump';
     await _playCurrent();
   }
 
@@ -302,6 +306,12 @@ class TingPlayer extends ChangeNotifier {
     await _mp.stop();
     _state = TingState.idle;
     _position = Duration.zero;
+    // 停了以后媒体确实处于"没打开"状态。
+    // 注意别把 _needsOpen 置成 true：那会让"按播放"走 prepareCurrent 的分支，
+    // 用已被清零的 _position 从头播；置 false 会走正常路径，
+    // 用 item.positionMs（stop 前刚存过）接着听。
+    _needsOpen = false;
+    _openFrom = '';
     notifyListeners();
     _pushState(force: true);
   }

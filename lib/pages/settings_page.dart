@@ -175,7 +175,6 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                   const SizedBox(height: 22),
 
-                  _section('高级'),
                   BigRow(
                     title: '高级',
                     icon: Icons.tune_rounded,

@@ -727,7 +727,7 @@ class _AdvancedPageState extends State<AdvancedPage> {
                       value: Library.instance.setupDone ? '已配置' : '未完成',
                       onTap: () async {
                         await Library.instance.resetSetup();
-                        if (!mounted) return;
+                        if (!context.mounted) return;
                         Navigator.of(context).push(
                           MaterialPageRoute(builder: (_) => const SetupPage()),
                         );

@@ -91,7 +91,7 @@ class LogDetailPage extends StatelessWidget {
                   _card(
                     title: remote ? '这台手机的版本' : '本机版本',
                     rows: [
-                      ('App 版本', '$verName${verCode > 0 ? ' (${verCode})' : ''}'),
+                      ('App 版本', '$verName${verCode > 0 ? ' ($verCode)' : ''}'),
                       ('机型', model.isEmpty ? '未知' : '$maker $model'.trim()),
                       ('安卓 API', sdk > 0 ? '$sdk' : '未知'),
                       if (remote) ('设备号', device!.deviceId),
@@ -226,7 +226,7 @@ class LogDetailPage extends StatelessWidget {
                 ],
               ),
             ),
-          if (child != null) child,
+          ?child,
         ],
       ),
     );
