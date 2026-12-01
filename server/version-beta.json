@@ -1,8 +1,8 @@
 {
-  "versionCode": 47,
-  "versionName": "1.1.43",
+  "versionCode": 48,
+  "versionName": "1.1.44",
   "url": "https://ali.popcalico.top/tingshu/tingshu-beta.apk",
-  "size": 38722101,
-  "notes": "删掉换一本按钮；play.start 补 from 埋点；清死代码与 lint",
+  "size": 38722232,
+  "notes": "日志令牌移出源码：构建时注入，仓库里不再有它",
   "force": false
 }

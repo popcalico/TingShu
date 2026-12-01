@@ -52,14 +52,28 @@ class RemoteDevice {
 /// - **上报**：启动后把本地没发过的打包推上去，失败就等下次启动，不重试不打扰。
 /// - **回读**：家属或 AI 想分析时，把服务器上某台设备的日志拉回来。
 ///
-/// 地址和 token 写死在这里——这是**自建**的私有接口，不是公开服务。
-/// 换自己的服务器要改 [base]，并把服务器端的 TS_LOG_TOKEN 设成同一个值。
+/// 地址写在这里，**令牌不写**。
+///
+/// 早先 token 是 `static const` 硬编码在源码里的，而仓库是公开的——
+/// 等于把"读所有设备日志 + 给任意手机下发远程指令"的钥匙挂在网上
+/// （2026-12-01 排查陌生设备 PGZ110 时确认，见 docs/09-设备日志.md）。
+///
+/// 现在改成构建时注入：
+///     flutter build apk --release --dart-define=TS_LOG_TOKEN=xxx
+/// 源码、git 历史、公开仓库里都查不到它。
+/// 没注入时 [token] 是空串，上报和远程会**自动关掉**——
+/// 别人 clone 下来直接编译也能正常听书，只是没有日志回传。
 class LogReporter {
   LogReporter._();
   static final LogReporter instance = LogReporter._();
 
   static const String base = 'https://ali.popcalico.top/tingshu-log';
-  static const String token = 'tslog_9f3a7c21d84b6e5f0a1c';
+
+  /// 构建时注入；源码里没有值
+  static const String token = String.fromEnvironment('TS_LOG_TOKEN');
+
+  /// 有没有配令牌。没配就不发请求，免得撞 401 刷屏
+  static bool get hasToken => token.isNotEmpty;
 
   static const _kLastSent = 'ts_log_sent_at';
 
@@ -125,6 +139,11 @@ class LogReporter {
   /// 返回 true 表示服务器收下了（游标已前移）。
   /// 任何失败都吞掉——日志上报不该影响用户。
   Future<bool> reportNow({int maxEntries = 800}) async {
+    // 没注入令牌（别人 clone 自行编译）就不发，别去撞 401
+    if (!hasToken) {
+      _lastError = '没有配置日志令牌（TS_LOG_TOKEN），已关闭上报';
+      return false;
+    }
     // 日志体积很小，但"只用 WiFi"是个承诺：移动数据下就一律不发，
     // 等连上 WiFi 由定时器一次性补传（游标保证不丢）。
     if (NetworkGuard.instance.blocked) {
@@ -220,6 +239,7 @@ class LogReporter {
 
   /// 改服务器上的设备显示名（手机上改名字也走这里，两边一致）
   Future<bool> renameDevice(String deviceId, String name) async {
+    if (!hasToken) return false;   // 没有令牌就不去试
     try {
       final res = await _dio.post<dynamic>(
         '$base/rename',
@@ -234,6 +254,7 @@ class LogReporter {
 
   /// 删掉一台设备的全部日志（清掉重装/测试留下的多余设备）
   Future<bool> deleteDevice(String deviceId) async {
+    if (!hasToken) return false;   // 没有令牌就不去试
     try {
       final res = await _dio.delete<dynamic>(
         '$base/device',
@@ -248,6 +269,7 @@ class LogReporter {
 
   /// 服务器上都有哪些设备回传过
   Future<List<RemoteDevice>> listDevices() async {
+    if (!hasToken) throw Exception('这台手机的安装包没有配置日志令牌，看不了服务器上的日志');
     final res = await _dio.get<dynamic>('$base/list');
     final body = _asMap(res.data);
     if (body == null || body['ok'] != true) {
@@ -262,6 +284,7 @@ class LogReporter {
 
   /// 拉某台设备最近的日志（新的在前）
   Future<List<LogEntry>> fetchTail(String deviceId, {int limit = 300}) async {
+    if (!hasToken) throw Exception('这台手机的安装包没有配置日志令牌，看不了服务器上的日志');
     final res = await _dio.get<dynamic>(
       '$base/tail',
       queryParameters: {'device': deviceId, 'limit': limit},
@@ -281,6 +304,7 @@ class LogReporter {
 
   /// 整台设备的全量日志（纯文本，直接交给 AI 分析）
   Future<String> fetchExport(String deviceId) async {
+    if (!hasToken) throw Exception('这台手机的安装包没有配置日志令牌，导不出日志');
     final res = await _dio.get<dynamic>(
       '$base/export',
       queryParameters: {'device': deviceId},

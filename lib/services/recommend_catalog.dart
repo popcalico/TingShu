@@ -220,6 +220,11 @@ class RecommendCatalog {
   /// 服务器会同时刷新静态文件（`/tingshu/recommend.json`），
   /// 所以其它手机下次拉取拿到的就是这份。
   Future<bool> push() async {
+    // 没令牌（自己 clone 编译的版本）就别发：只会换来 401
+    if (!LogReporter.hasToken) {
+      _lastError = '这个安装包没有配置日志令牌，同步不了名录';
+      return false;
+    }
     try {
       final res = await _dio.put<dynamic>(
         '${LogReporter.base}/catalog',

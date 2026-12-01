@@ -68,6 +68,14 @@ class _RemotePageState extends State<RemotePage> {
       _loading = true;
       _error = null;
     });
+    if (!LogReporter.hasToken) {
+      setState(() {
+        _loading = false;
+        _error = '这个安装包没有配置日志令牌，远程功能不可用。'
+            '自己编译的版本请加 --dart-define=TS_LOG_TOKEN=…';
+      });
+      return;
+    }
     try {
       final list = await LogReporter.instance.listDevices();
       if (!mounted) return;

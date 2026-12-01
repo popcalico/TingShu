@@ -18,6 +18,13 @@
 #
 # **默认 beta**：没有明确指示不要动标准版，避免老人手机频繁弹更新。
 #
+# **令牌从哪儿来**：日志/远程接口的 token 不再写进源码（仓库是公开的）。
+# 构建时通过 --dart-define 注入，值放在 tools/.local.env（已在 .gitignore 里）：
+#     export TS_LOG_TOKEN=xxx
+# 也可以用环境变量临时给：TS_LOG_TOKEN=xxx ./tools/publish.sh "说明"
+# 没有令牌会直接报错退出——绝不发出一份"没有令牌"的包，
+# 那样老人手机上的日志和远程恢复会全部失效。
+#
 # 发布前记得改 pubspec.yaml 的 build number（version: 1.1.6+10 里的 10）。
 # 两条线共用同一个 versionCode 序列，beta 的号永远 >= stable 的号，
 # 这样从 beta 切回 stable 不会出现"被降级"的提示。
@@ -57,9 +64,21 @@ fi
 
 echo "==> 构建 听评书 ${VERSION_NAME} (${VERSION_CODE}) → 通道 ${CHANNEL}"
 source ./env.sh 2>/dev/null || source ../env.sh 2>/dev/null || true
+
+# 令牌：环境变量优先，其次 tools/.local.env（不进 git）
+if [ -z "${TS_LOG_TOKEN:-}" ] && [ -f tools/.local.env ]; then
+  # shellcheck disable=SC1091
+  source tools/.local.env
+fi
+if [ -z "${TS_LOG_TOKEN:-}" ]; then
+  echo "缺少 TS_LOG_TOKEN。"
+  echo "  写到 tools/.local.env：export TS_LOG_TOKEN=你的令牌"
+  echo "  或临时给：TS_LOG_TOKEN=xxx ./tools/publish.sh \"说明\""
+  exit 1
+fi
 # libmpv 的 jar 靠 GitHub 下载，国内常超时；先补回本地备份
 sh tools/ensure_media_kit_jars.sh
-flutter build apk --release
+flutter build apk --release --dart-define=TS_LOG_TOKEN="${TS_LOG_TOKEN}"
 
 APK="build/app/outputs/flutter-apk/app-release.apk"
 [ -f "$APK" ] || { echo "构建产物不存在: $APK"; exit 1; }

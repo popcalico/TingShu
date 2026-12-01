@@ -84,3 +84,7 @@ tools/media_kit_jars/
 
 # 本地诊断脚本可能吐出的输出
 /tmp/
+
+# 本地密钥（日志/远程接口的 token 等），**绝不进仓库**
+tools/.local.env
+*.local.env

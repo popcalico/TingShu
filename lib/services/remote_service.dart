@@ -67,6 +67,8 @@ class RemoteService extends ChangeNotifier {
 
   Future<void> start() async {
     if (_started) return;
+    // 安装包没注入日志令牌（自己 clone 编译的），远程功能整体关闭
+    if (!LogReporter.hasToken) return;
     _started = true;
     try {
       final sp = await SharedPreferences.getInstance();
@@ -91,6 +93,7 @@ class RemoteService extends ChangeNotifier {
 
   /// 去服务器看有没有新指令。失败静默（下一轮再试）。
   Future<void> check() async {
+    if (!LogReporter.hasToken) return;
     if (_busy) return;
     if (NetworkGuard.instance.blocked) return;
     final id = AppLog.instance.deviceId;
@@ -205,6 +208,7 @@ class RemoteService extends ChangeNotifier {
 
   /// 把当前位置报给服务器，家属那边才有"误触之前"这个选项。
   Future<void> pushState() async {
+    if (!LogReporter.hasToken) return;
     final p = TingPlayer.instance;
     final b = p.book;
     if (b == null) return;

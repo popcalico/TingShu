@@ -28,6 +28,10 @@ Future<void> showRemotePush(
   required int chapterIndex,
   required int positionMs,
 }) async {
+  if (!LogReporter.hasToken) {
+    showTip(context, '这个安装包没有配置日志令牌，用不了远程推送');
+    return;
+  }
   if (NetworkGuard.instance.blocked) {
     showTip(context, '这里是移动数据，已按设置不联网。连上 WiFi 再推。',
         duration: const Duration(seconds: 5));

@@ -14,7 +14,7 @@
 | 项 | 值 |
 |---|---|
 | 标准线 stable | **1.1.41（versionCode 45）**（2026-11-30 转正） |
-| 测试线 beta | **1.1.43（versionCode 47）** |
+| 测试线 beta | **1.1.44（versionCode 48）** |
 | 包名 / 签名 | `cn.tingshu.app` / `CN=TingShu`（`android/app/tingshu-release.jks`） |
 | 仓库 | https://github.com/popcalico/TingShu （public） |
 | 工程根 | `E:\pingshu\src`（git 仓库）；`E:\pingshu\安装包` 归档；`E:\pingshu\签名备份` |
@@ -93,6 +93,7 @@ TS_HOST=... TS_PWD=... python tools/deploy_server.py --stable   # 单独推标�
 | 45 | 1.1.41 | 11-30 | beta → **stable(11-30)** | 修"最近听过"每回重复两条；远程可推送指定书（带整份回目）；测试线播放页加「推到别的手机」 |
 | 46 | 1.1.42 | 11-30 | beta | 「换一本」加确认框 + 一键「换回去」；play.start 增 `from` 埋点（谁换的书） |
 | 47 | 1.1.43 | 11-30 | beta | **删掉「不喜欢这本，换一本」按钮**（确认框/撤销一并移除）；`from` 埋点补齐 next/prev/jump；清死代码与 lint |
+| 48 | 1.1.44 | 12-01 | beta | **日志令牌移出源码**：构建时 `--dart-define` 注入，`tools/.local.env` 本地保存；无令牌构建自动关闭上报/远程 |
 
 > 标记"内部迭代"的版本：当时为了联调连续 bump 了几次 build 号，没有面向用户的发布说明。
 > 代码层面的改动已合并进后续正式版本的描述里。
@@ -669,6 +670,30 @@ NDK 28.2 需手动装 · 依赖走国内镜像（`env.sh` 里 `PUB_HOSTED_URL` /
 | 7 | 上一轮 `sed` 失败留下的临时文件 `lib/pages/sedSnLdUa` 被误提交 | 删除 |
 
 **核查**：`flutter analyze` 0 error / 0 warning；108 单测全绿。
+
+### 1.1.44（48）· 12-01 · 令牌移出源码
+
+**起因**：12-01 排查陌生设备 `PGZ110` 时发现，日志接口令牌硬编码在客户端，
+而仓库是公开的（提交 `12b0f73` 已在 origin/main 历史里）。拿到它就能读全家所有设备
+日志、还能给老人手机下发远程指令。
+
+**改动**：
+
+- `LogReporter.token` 改为 `String.fromEnvironment('TS_LOG_TOKEN')`，源码里没有值
+- `publish.sh` 读 `tools/.local.env`（已 gitignore）或环境变量，**缺令牌直接失败**，
+  防止发出"日志/远程全哑"的包
+- 新增 `LogReporter.hasToken`，没令牌时：
+  - 日志上报直接跳过（不刷 401）
+  - 远程轮询/心跳/推送整体不启动
+  - 远程页、推送弹窗、名录同步给出可读提示
+  - 自己 clone 编译的人照常能听书，只是没有这些联网功能
+- 文档：`09-设备日志.md` 新增"令牌从哪儿来"；`05-待办与风险.md` 新增 R7
+  （含轮换/分层/签名/新设备告警四项未做事项）
+
+**边界**：`--dart-define` 的值仍会被编译进 `libapp.so`，反编译能拿到
+（实测 `strings` 可查）。这次只解决了**仓库泄露**，令牌安全仍需"每设备独立令牌 + 轮换"。
+
+**核查**：analyze 0/0；108 单测绿；模拟器装 1.1.44 后服务器正常收到上报（虚拟机 17:16:44）。
 
 ---
 
