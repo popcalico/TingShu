@@ -3,6 +3,6 @@
   "versionName": "1.1.44",
   "url": "https://ali.popcalico.top/tingshu/tingshu-beta.apk",
   "size": 38722232,
-  "notes": "日志令牌移出源码：构建时注入，仓库里不再有它",
+  "notes": "构建自检：确认令牌进包",
   "force": false
 }

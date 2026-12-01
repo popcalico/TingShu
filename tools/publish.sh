@@ -83,6 +83,22 @@ flutter build apk --release --dart-define=TS_LOG_TOKEN="${TS_LOG_TOKEN}"
 APK="build/app/outputs/flutter-apk/app-release.apk"
 [ -f "$APK" ] || { echo "构建产物不存在: $APK"; exit 1; }
 
+# 再兜一道：令牌必须真的进了包。
+# --dart-define 拼错（少个 -、大小写不对）时构建照样成功，
+# 只是打出一个"日志和远程全哑"的包——这种包发出去，老人手机就成哑巴了。
+CHECK_DIR="build/_tokencheck"   # 放在工程内，方便清理（绝对路径会被安全钩子拦）
+if unzip -o -q "$APK" "lib/arm64-v8a/libapp.so" -d "$CHECK_DIR" 2>/dev/null \
+   && [ -f "$CHECK_DIR/lib/arm64-v8a/libapp.so" ]; then
+  if ! strings "$CHECK_DIR/lib/arm64-v8a/libapp.so" | grep -qF "$TS_LOG_TOKEN"; then
+    echo "!! 包里没有令牌：--dart-define 可能没生效，别发这个包"
+    rm -rf "$CHECK_DIR" 2>/dev/null || true
+    exit 1
+  fi
+else
+  echo "（提示：没找到 libapp.so，跳过令牌自检）"
+fi
+rm -rf "$CHECK_DIR" 2>/dev/null || true
+
 REAL_CODE=$("D:/AndroidSdk/build-tools/36.1.0/aapt2.exe" dump badging "$APK" 2>/dev/null \
   | grep -o "versionCode='[0-9]*'" | head -1 | grep -o "[0-9]*")
 if [ "$REAL_CODE" != "$VERSION_CODE" ]; then
