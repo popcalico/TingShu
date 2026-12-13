@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/errors.dart';
 import '../core/network/guard_interceptor.dart';
 import 'app_log.dart';
 import 'log_reporter.dart';
@@ -115,7 +116,7 @@ class Family extends ChangeNotifier {
       _lastError = '';
       await _save();
     } catch (e) {
-      _lastError = '$e'.replaceFirst('Exception: ', '');
+      _lastError = friendlyError(e);
     }
     notifyListeners();
   }
@@ -153,7 +154,7 @@ class Family extends ChangeNotifier {
           ? '这台手机已经在某个家庭里了'
           : '创建失败（HTTP ${res.statusCode}）';
     } catch (e) {
-      _lastError = '$e'.replaceFirst('Exception: ', '');
+      _lastError = friendlyError(e);
     } finally {
       _busy = false;
       notifyListeners();
@@ -196,7 +197,7 @@ class Family extends ChangeNotifier {
         _lastError = '加入失败（HTTP ${res.statusCode}）';
       }
     } catch (e) {
-      _lastError = '$e'.replaceFirst('Exception: ', '');
+      _lastError = friendlyError(e);
     } finally {
       _busy = false;
       notifyListeners();
@@ -223,7 +224,7 @@ class Family extends ChangeNotifier {
       }
       _lastError = '添加失败（HTTP ${res.statusCode}）';
     } catch (e) {
-      _lastError = '$e'.replaceFirst('Exception: ', '');
+      _lastError = friendlyError(e);
     }
     notifyListeners();
     return false;
@@ -243,7 +244,7 @@ class Family extends ChangeNotifier {
       }
       _lastError = '移除失败（HTTP ${res.statusCode}）';
     } catch (e) {
-      _lastError = '$e'.replaceFirst('Exception: ', '');
+      _lastError = friendlyError(e);
     }
     notifyListeners();
     return false;
@@ -284,7 +285,7 @@ class Family extends ChangeNotifier {
       }
       _lastError = '退出失败（HTTP ${res.statusCode}）';
     } catch (e) {
-      _lastError = '$e'.replaceFirst('Exception: ', '');
+      _lastError = friendlyError(e);
     }
     notifyListeners();
     return false;

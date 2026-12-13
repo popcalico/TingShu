@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/errors.dart';
 import '../core/features.dart';
 import '../core/theme/ting_theme.dart';
 import '../models/ting.dart';
@@ -237,7 +238,7 @@ class _AddPageState extends State<AddPage> {
     }
   }
 
-  String _clean(Object e) => '$e'.replaceFirst('Exception: ', '');
+  String _clean(Object e) => friendlyError(e);
 
   /// 整组加入书架。
   ///
@@ -872,7 +873,7 @@ Future<bool> pickQuarkFolder(BuildContext context) async {
                           child: Padding(
                             padding: const EdgeInsets.all(24),
                             child: Text(
-                              '${snap.error}'.replaceFirst('Exception: ', ''),
+                              friendlyError(snap.error!),
                               textAlign: TextAlign.center,
                               style: const TextStyle(fontSize: T.fontBody, color: TingColors.muted),
                             ),

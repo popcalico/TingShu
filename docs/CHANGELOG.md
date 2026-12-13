@@ -14,7 +14,7 @@
 | 项 | 值 |
 |---|---|
 | 标准线 stable | **1.1.41（versionCode 45）**（2026-11-30 转正） |
-| 测试线 beta | **1.2.6（versionCode 55）** |
+| 测试线 beta | **1.2.7（versionCode 56）** |
 | 包名 / 签名 | `cn.tingshu.app` / `CN=TingShu`（`android/app/tingshu-release.jks`） |
 | 仓库 | https://github.com/popcalico/TingShu （public） |
 | 工程根 | `E:\pingshu\src`（git 仓库）；`E:\pingshu\安装包` 归档；`E:\pingshu\签名备份` |
@@ -101,6 +101,7 @@ TS_HOST=... TS_PWD=... python tools/deploy_server.py --stable   # 单独推标�
 | 53 | 1.2.4 | 12-13 | beta | **设备名统一口径**（家庭别名 > 自报名 > 机型）；家庭页可从未归属设备里选；修 meta 非原子写、身份缓存跨请求、空设备号建 unknown |
 | 54 | 1.2.5 | 12-13 | beta | 退出家庭幂等（重复点不再报 HTTP 400）；客户端退出后刷新；管理员也能「把别的设备加进来」 |
 | 55 | 1.2.6 | 12-13 | beta | **撤掉「把别的设备加进来」**（会列出所有人的手机，等于绕过家庭隔离）；`/family/candidates` 下线；加设备只允许超管 |
+| 56 | 1.2.7 | 12-13 | beta | **异常文案统一**（不再把 DioException 原文甩给用户）；README 重写（根目录那份还是 11-29 的旧版） |
 
 > 标记"内部迭代"的版本：当时为了联调连续 bump 了几次 build 号，没有面向用户的发布说明。
 > 代码层面的改动已合并进后续正式版本的描述里。
@@ -908,6 +909,43 @@ nginx 日志本就 daily × 14 + 压缩；`tingshu-update` 容器日志 5m×2（
 
 **副作用（要记住）**：以后再加设备（老人换手机、加亲戚），App 里没有入口，
 需要找运维在服务器上把设备号写进 `families/<familyId>.json`。
+
+### 1.2.7（56）· 12-13 · 异常文案统一 + 根 README 重写
+
+**异常文案**
+
+原来各页面都是 `'$e'.replaceFirst('Exception: ', '')`，连接超时时界面上直接显示：
+
+```
+DioException [connection timeout]: The request connection took longer than
+0:00:12.000000 and it was aborted. To get rid of this exception, try raising...
+```
+
+老人和家属只会以为"App 坏了"。新增 `lib/core/errors.dart` 的 `friendlyError()`：
+
+| 情况 | 界面文案 |
+|---|---|
+| 连接/收发超时、连接失败 | 连不上服务器，检查一下网络 |
+| 401 | 这台手机的令牌不对，用不了服务器功能 |
+| 403 | 没有权限：这台设备不在你的家庭里 |
+| 404 | 服务器上找不到（设备可能还没上报过） |
+| 429 | 操作太频繁，等一会儿再试 |
+| 507 | 服务器空间不足，暂时不能上报 |
+| 其它 | 压到一行、超过 120 字截断 |
+
+替换点：`family` / `remote_page` / `log_page` / `add_page` / `search_page` / `book_page` / `remote_push` / `settings_page`。
+
+**根目录 README 重写**
+
+`README.md` 停在 11-29：还写着"四个页面""三个内容来源（含网盘/NAS）""换一本""43 个文件 / 77 测试"。
+全部按现状重写，并补了两件容易误解的事：
+
+- **只有一个安装包**：标准/测试不是两个包，装完在 设置 → 高级 → 更新通道 里选
+- **仓库里没有令牌**：自己 clone 编译的包听书完整，只是没有日志上报和远程协助
+
+截图也换了（首页现在是播放页，旧图还是"继续收听"卡片）：`home.png` / `shelf.png`，删掉过期三张。
+
+**核查**：analyze 0/0；108 单测绿；模拟器确认家庭页超时时显示"连不上服务器，检查一下网络"。
 
 ---
 

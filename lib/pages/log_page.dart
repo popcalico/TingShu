@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/errors.dart';
 import '../core/theme/ting_theme.dart';
 import '../services/app_log.dart';
 import '../services/device_stats.dart';
@@ -106,7 +107,7 @@ class _LogPageState extends State<LogPage> {
       if (!mounted) return;
       setState(() {
         _loadingRemote = false;
-        _remoteError = '$e'.replaceFirst('Exception: ', '');
+        _remoteError = friendlyError(e);
       });
     }
   }
@@ -128,7 +129,7 @@ class _LogPageState extends State<LogPage> {
       if (!mounted) return;
       setState(() {
         _loadingTail = false;
-        _remoteError = '$e'.replaceFirst('Exception: ', '');
+        _remoteError = friendlyError(e);
       });
     }
   }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/errors.dart';
 import '../core/theme/ting_theme.dart';
 import '../services/cache/cache_engine.dart';
 import '../services/library.dart';
@@ -279,7 +280,7 @@ class _SettingsPageState extends State<SettingsPage> {
       await UpdatePrompt.show(context, info);
     } catch (e) {
       if (!mounted) return;
-      messenger.showSnackBar(SnackBar(content: Text('检查失败：${'$e'.replaceFirst('Exception: ', '')}')));
+      messenger.showSnackBar(SnackBar(content: Text('检查失败：${friendlyError(e)}')));
     }
   }
 

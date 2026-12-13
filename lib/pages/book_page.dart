@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../core/errors.dart';
 import '../core/theme/ting_theme.dart';
 import '../models/ting.dart';
 import '../player/ting_player.dart';
@@ -70,7 +71,7 @@ class _BookPageState extends State<BookPage> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = '$e'.replaceFirst('Exception: ', '');
+        _error = friendlyError(e);
       });
     }
   }

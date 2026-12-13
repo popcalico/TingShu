@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
+import '../core/errors.dart';
 import '../core/network/guard_interceptor.dart';
 import '../core/theme/ting_theme.dart';
 import '../services/device_stats.dart';
@@ -101,7 +102,7 @@ class _RemotePageState extends State<RemotePage> {
       setState(() {
         _error = NetworkGuard.instance.blocked
             ? '现在是移动数据，已按设置不联网。连上 WiFi 再看。'
-            : '连不上服务器：$e';
+            : friendlyError(e);
         _loading = false;
       });
     }
@@ -142,7 +143,7 @@ class _RemotePageState extends State<RemotePage> {
       if (!mounted) return;
       setState(() {
         _loadingHistory = false;
-        if (!silent) _error = '$e';
+        if (!silent) _error = friendlyError(e);
       });
     }
   }
@@ -177,7 +178,7 @@ class _RemotePageState extends State<RemotePage> {
       unawaited(_loadHistory(silent: true));
     } catch (e) {
       if (!mounted) return;
-      showTip(context, '下发失败：${'$e'.replaceFirst('Exception: ', '')}',
+      showTip(context, '下发失败：${friendlyError(e)}',
           duration: const Duration(seconds: 6));
     }
   }

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
+import '../core/errors.dart';
 import '../core/network/guard_interceptor.dart';
 import '../core/theme/ting_theme.dart';
 import '../models/ting.dart';
@@ -50,7 +51,7 @@ Future<void> showRemotePush(
     devices = await LogReporter.instance.listDevices();
   } catch (e) {
     if (!context.mounted) return;
-    showTip(context, '连不上服务器：${'$e'.replaceFirst('Exception: ', '')}');
+    showTip(context, friendlyError(e));
     return;
   }
   final others = devices.where((d) => d.deviceId != AppLog.instance.deviceId).toList();
@@ -119,7 +120,7 @@ Future<void> showRemotePush(
     showTip(context, '已推送，对方手机上大约 10 秒后开始', duration: const Duration(seconds: 5));
   } catch (e) {
     if (!context.mounted) return;
-    showTip(context, '推送失败：${'$e'.replaceFirst('Exception: ', '')}');
+    showTip(context, '推送失败：${friendlyError(e)}');
   }
 }
 

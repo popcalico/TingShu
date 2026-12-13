@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/errors.dart';
 import '../core/theme/ting_theme.dart';
 import '../models/ting.dart';
 import '../services/bili_source.dart';
@@ -75,7 +76,7 @@ class _SearchPageState extends State<SearchPage> {
       if (!mounted || _keyword != kw) return;
       setState(() {
         _searching = false;
-        _remoteError = '$e'.replaceFirst('Exception: ', '');
+        _remoteError = friendlyError(e);
       });
     }
   }
@@ -108,7 +109,7 @@ class _SearchPageState extends State<SearchPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _addingId = null);
-      showTip(context, '没打开：${'$e'.replaceFirst('Exception: ', '')}');
+      showTip(context, '没打开：${friendlyError(e)}');
     }
   }
 
