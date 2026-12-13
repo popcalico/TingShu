@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../core/theme/ting_theme.dart';
 import '../services/app_log.dart';
 import '../services/device_stats.dart';
+import '../services/family.dart';
 import '../services/log_reporter.dart';
 import '../widgets/common.dart';
 import 'log_detail_page.dart';
@@ -83,6 +84,13 @@ class _LogPageState extends State<LogPage> {
   }
 
   Future<void> _loadDevices() async {
+    if (!Family.instance.canManage) {
+      setState(() {
+        _loadingRemote = false;
+        _remoteError = '看服务器日志需要家庭：先创建或加入家庭。（设置 → 家庭）';
+      });
+      return;
+    }
     setState(() {
       _loadingRemote = true;
       _remoteError = null;

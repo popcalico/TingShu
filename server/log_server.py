@@ -71,6 +71,9 @@ SAFE = re.compile(r'[^A-Za-z0-9_.-]')
 # 那是老人机活下去的四个接口，改造绝不能碰。
 # ---------------------------------------------------------------------------
 FAMILY_FILE = os.environ.get('TS_FAMILY_FILE', '/opt/tingshu-log/family.json')
+FAMILY_DIR = os.environ.get('TS_FAMILY_DIR', '/opt/tingshu-log/families')
+SUPREME_FILE = os.environ.get('TS_SUPREME_FILE', '/opt/tingshu-log/supreme.json')
+FAMILY_CODE_LEN = 8
 DRYRUN_DIR = os.environ.get('TS_DRYRUN_DIR', '/opt/tingshu-log/dryrun')
 FAMILY_MODE = (os.environ.get('TS_FAMILY_MODE', 'dryrun') or 'dryrun').strip().lower()
 
@@ -84,34 +87,139 @@ ADMIN_ROUTES = {
     ('GET', '/list'), ('GET', '/tail'), ('GET', '/export'), ('GET', '/state'),
     ('POST', '/rename'), ('DELETE', '/device'), ('PUT', '/catalog'), ('PUT', '/remote'),
     ('POST', '/family/addDevice'), ('GET', '/family/summary'),
+    ('POST', '/family/removeDevice'),
 }
 MIN_ADMIN_CODE = int(os.environ.get('TS_MIN_ADMIN_CODE', '49'))
 
 _family_cache = {'mtime': 0.0, 'members': {}}
 
 
-def family_members():
-    """读 family.json → {deviceId: role}。文件改了会自动重读（按 mtime）。"""
+# ---------------------------------------------------------------------------
+# 家庭 v2（2026-12-13 大改）
+#
+#   families/<familyId>.json  —— 一个家庭一个文件
+#     { familyId, name, code(明文，8 位), keyHash, keySalt, createdAt,
+#       devices: [{deviceId, role(owner|admin|member), name, addedAt}] }
+#
+#   supreme.json —— 超级管理员设备白名单
+#     { "devices": ["<我的设备号>"], "note": "..." }
+#     超管：跨家庭全权（看所有日志、对任意设备下发指令），**不需要加入家庭**。
+#     设备号只存在服务器上，不进安装包、不进任何接口返回。
+#
+# 家庭码长期有效；不做"重置"，所以明文保存（文件权限 600），owner 在 App 里可随时再看。
+# ---------------------------------------------------------------------------
+CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*'
+# 去掉了容易混淆的 I/l/O/0/1，也去掉了会破坏 URL 的 / ? & = # 与空格
+
+
+def gen_family_code(n=FAMILY_CODE_LEN):
+    """8 位家庭码，**保证**至少各含一个数字、大写、小写、特殊字符。
+
+    纯随机抽 8 位时，约三成结果一个特殊字符都没有（53/61 的 8 次方），
+    所以先各塞一个，再补满、打乱。
+    """
+    import secrets as _secrets
+    digits = '23456789'
+    uppers = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
+    lowers = 'abcdefghijkmnopqrstuvwxyz'
+    specs = '!@#$%^&*'
+    if n < 4:
+        return ''.join(_secrets.choice(CODE_ALPHABET) for _ in range(n))
+    chars = [_secrets.choice(digits), _secrets.choice(uppers),
+             _secrets.choice(lowers), _secrets.choice(specs)]
+    chars += [_secrets.choice(CODE_ALPHABET) for _ in range(n - 4)]
+    _secrets.SystemRandom().shuffle(chars)
+    return ''.join(chars)
+
+
+def gen_token(n=32):
+    import secrets as _secrets
+    return _secrets.token_urlsafe(n)[:n]
+
+
+def hash_key(key, salt):
+    import hashlib
+    return hashlib.sha256((salt + key).encode('utf-8')).hexdigest()
+
+
+def families():
+    """读全部家庭文件 → {familyId: doc}。按目录内容实时读（改了立即生效）。"""
+    out = {}
     try:
-        mtime = os.path.getmtime(FAMILY_FILE)
+        names = os.listdir(FAMILY_DIR)
     except OSError:
-        return {}
-    if mtime == _family_cache['mtime']:
-        return _family_cache['members']
-    doc = read_json_file(FAMILY_FILE, {})
+        return out
+    for name in names:
+        if not name.endswith('.json'):
+            continue
+        doc = read_json_file(os.path.join(FAMILY_DIR, name), None)
+        if isinstance(doc, dict) and doc.get('familyId'):
+            out[str(doc['familyId'])] = doc
+    return out
+
+
+def family_by_code(code):
+    for fam in families().values():
+        if str(fam.get('code') or '') == code:
+            return fam
+    return None
+
+
+def family_by_device(device_id):
+    device_id = safe_id(device_id or '')
+    if not device_id:
+        return None, ''
+    for fam in families().values():
+        for it in (fam.get('devices') or []):
+            if isinstance(it, dict) and safe_id(str(it.get('deviceId') or '')) == device_id:
+                return fam, str(it.get('role') or 'member')
+    return None, ''
+
+
+def supreme_ids():
+    doc = read_json_file(SUPREME_FILE, {})
+    out = set()
+    for d in (doc.get('devices') or []):
+        v = safe_id(str(d or ''))
+        if v:
+            out.add(v)
+    return out
+
+
+def save_family(fam):
+    try:
+        os.makedirs(FAMILY_DIR, exist_ok=True)
+        path = os.path.join(FAMILY_DIR, '%s.json' % safe_id(fam['familyId']))
+        tmp = path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(fam, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+        try:
+            os.chmod(path, 0o600)     # 里面有明文家庭码
+        except Exception:
+            pass
+        return True
+    except Exception as e:
+        print('save_family error: %s' % e, flush=True)
+        return False
+
+
+def family_members():
+    """所有家庭的成员 → {deviceId: role}（v2：从 families/ 目录读）"""
     members = {}
-    for it in (doc.get('devices') or []):
-        if isinstance(it, dict):
-            dev = safe_id(str(it.get('deviceId') or ''))
-            if dev:
-                members[dev] = str(it.get('role') or 'member')
-    _family_cache['mtime'] = mtime
-    _family_cache['members'] = members
+    for fam in families().values():
+        for it in (fam.get('devices') or []):
+            if isinstance(it, dict):
+                dev = safe_id(str(it.get('deviceId') or ''))
+                if dev:
+                    members[dev] = str(it.get('role') or 'member')
     return members
 
 
 def family_role(device_id):
-    return family_members().get(safe_id(device_id or ''), '')
+    dev = safe_id(device_id or '')
+    _, role = family_by_device(dev)
+    return role
 
 
 # 影子统计：被控按"设备+判定"计数，管理按条记录（量小）
@@ -383,6 +491,83 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get('X-TS-Token', '') == TOKEN
 
 
+    # ---------- 调用者身份 ----------
+
+    def _caller(self):
+        """
+        解析"谁在调"：
+          super   设备号命中 supreme.json → 跨家庭全权
+          family  家庭密钥正确 → 只能用本家庭
+          其他    旧版/陌生人/无密钥
+        注意：设备号只在这里比对，**从不返回给任何接口**。
+        """
+        dev = safe_id(self.headers.get('X-TS-Device', '') or '')
+        if dev == 'unknown':
+            dev = ''
+        fam_id = (self.headers.get('X-TS-Family', '') or '').strip()
+        key = (self.headers.get('X-TS-Family-Key', '') or '').strip()
+        ver = (self.headers.get('X-TS-Version', '') or '').strip()
+        sup = bool(dev) and dev in supreme_ids()
+
+        fam = None
+        role = ''
+        if fam_id and key:
+            cand = families().get(safe_id(fam_id))
+            if cand and key and key in (cand.get('key'), cand.get('keyPlain')):
+                # 密钥对还不够：**必须确认这台设备真的在名单里**。
+                # 否则"退出家庭/被移除"之后，密钥还在手机上，仍能看日志。
+                for it in (cand.get('devices') or []):
+                    if isinstance(it, dict) and safe_id(str(it.get('deviceId') or '')) == dev:
+                        fam = cand
+                        role = str(it.get('role') or 'admin')
+                        break
+        return {
+            'device': dev,
+            'version': ver,
+            'super': sup,
+            'family': fam,
+            'familyId': (fam or {}).get('familyId', ''),
+            'role': role,
+            'hasKey': bool(fam),
+        }
+
+    def _caller_cached(self):
+        c = getattr(self, '_cached_caller', None)
+        if c is None:
+            c = self._caller()
+            self._cached_caller = c
+        return c
+
+    def _family_device_ids(self, fam):
+        out = set()
+        for it in ((fam or {}).get('devices') or []):
+            if isinstance(it, dict):
+                v = safe_id(str(it.get('deviceId') or ''))
+                if v:
+                    out.add(v)
+        return out
+
+    def _allows_device(self, device):
+        """这次调用能不能碰这台设备。影子模式下永远 True（只是记账）。"""
+        c = self._caller_cached()
+        if c['super']:
+            return True
+        if FAMILY_MODE != 'enforce':
+            return True                       # 影子阶段：只看不拦
+        if c['family'] is None:
+            return False
+        return safe_id(device or '') in self._family_device_ids(c['family'])
+
+    def _admin_blocked(self):
+        """enforce 下：既不是超管、又没有有效家庭密钥 → 管理接口一律拒绝。"""
+        if FAMILY_MODE != 'enforce':
+            return None
+        c = self._caller_cached()
+        if c['super'] or c['family'] is not None:
+            return None
+        return {'ok': False, 'error': 'admin_requires_family',
+                'message': '管理功能需要先创建或加入家庭（App 设置 → 家庭）'}
+
     # ---------- 家庭影子判定（只记录，不拦截） ----------
 
     def _family_gate(self, method, path):
@@ -393,32 +578,48 @@ class Handler(BaseHTTPRequestHandler):
         """
         try:
             if FAMILY_MODE == 'off':
-                return
+                return None
             route = (method, path)
-            if route in CONTROL_ROUTES:
-                return          # 被控路径由各处理器自己按设备号记账
-            if route not in ADMIN_ROUTES:
-                return
+            if route in CONTROL_ROUTES or route not in ADMIN_ROUTES:
+                return None     # 被控路径由各处理器自己记账，永不拦
+            self._cached_caller = None      # 每个请求重新算一次
+            c = self._caller_cached()
             device = self._device_arg() or ''
-            members = family_members()
-            fam_key = self.headers.get('X-TS-Family-Key', '') or ''
-            ver = self.headers.get('X-TS-Version', '') or ''
-            if not fam_key:
-                dryrun_note('admin', device, 'would_deny', 'no_family_key', route='%s %s' % route)
-            elif device and device not in members:
-                dryrun_note('admin', device, 'would_deny', 'device_not_in_family',
-                            route='%s %s' % route)
-            elif ver and ver.isdigit() and int(ver) < MIN_ADMIN_CODE:
-                dryrun_note('admin', device, 'would_deny', 'version_too_old',
-                            route='%s %s' % route, extra={'version': ver})
-            else:
-                dryrun_note('admin', device, 'would_allow', 'ok', route='%s %s' % route)
+            verdict, reason = 'would_allow', 'ok'
+            if not c['super']:
+                if not c['hasKey']:
+                    verdict, reason = 'would_deny', 'no_family_key'
+                elif device and not self._allows_device(device):
+                    verdict, reason = 'would_deny', 'device_not_in_family'
+                elif c['version'] and c['version'].isdigit() and int(c['version']) < MIN_ADMIN_CODE:
+                    verdict, reason = 'would_deny', 'version_too_old'
+            if os.environ.get('TS_DEBUG_GATE'):
+                print('GATE %s %s dev=%r super=%s hasKey=%s fam=%s role=%s ver=%s -> %s/%s'
+                      % (method, path, device, c['super'], c['hasKey'],
+                         c['familyId'], c['role'], c['version'], verdict, reason), flush=True)
+            dryrun_note('admin', device, verdict, reason,
+                        route='%s %s' % route,
+                        extra={'super': c['super'], 'version': c['version']} if c['super'] else None)
+            if FAMILY_MODE == 'enforce' and verdict == 'would_deny':
+                if reason == 'version_too_old':
+                    return {'ok': False, 'error': 'admin_requires_upgrade',
+                            'message': '这台手机的版本太旧，管理功能需要 1.2.0 及以上'}
+                if reason == 'device_not_in_family':
+                    return {'ok': False, 'error': 'device_not_in_family',
+                            'message': '这台设备不在你的家庭里'}
+                return {'ok': False, 'error': 'admin_requires_family',
+                        'message': '管理功能需要先创建或加入家庭（App 设置 → 家庭）'}
         except Exception as e:
             print('family gate error: %s' % e, flush=True)
+            return None
 
     def _device_arg(self):
         qs = parse_qs(urlparse(self.path).query)
-        return safe_id((qs.get('device') or [''])[0])
+        raw = (qs.get('device') or [''])[0]
+        if not str(raw or '').strip():
+            return ''
+        dev = safe_id(raw)
+        return '' if dev == 'unknown' else dev
 
     # ---------- 接口 ----------
 
@@ -438,10 +639,20 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._authed():
             return self._json(401, {'ok': False, 'error': 'unauthorized'})
-        self._family_gate('POST', path)
+        _deny = self._family_gate('POST', path)
+        if _deny:
+            return self._json(403, _deny)
 
+        if path == '/family/create':
+            return self._family_create()
+        if path == '/family/join':
+            return self._family_join()
         if path == '/family/addDevice':
             return self._family_add_device()
+        if path == '/family/removeDevice':
+            return self._family_remove_device()
+        if path == '/family/leave':
+            return self._family_leave()
 
         if path == '/rename':
             payload = self._read_json()
@@ -656,7 +867,9 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._authed():
             return self._json(401, {'ok': False, 'error': 'unauthorized'})
-        self._family_gate('PUT', path)
+        _deny = self._family_gate('PUT', path)
+        if _deny:
+            return self._json(403, _deny)
         # ---- 家属下发远程指令 ----
         # 设备每 10 秒轮询一次 /remote，拿到 id 比上次大的就执行。
         # 只支持两种动作：resume（回到某书某回某秒）/ pause（先停下）。
@@ -755,7 +968,9 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._authed():
             return self._json(401, {'ok': False, 'error': 'unauthorized'})
-        self._family_gate('DELETE', path)
+        _deny = self._family_gate('DELETE', path)
+        if _deny:
+            return self._json(403, _deny)
         if path != '/device':
             return self._json(404, {'ok': False, 'error': 'not found'})
         device = self._device_arg()
@@ -772,10 +987,14 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._authed():
             return self._json(401, {'ok': False, 'error': 'unauthorized'})
-        self._family_gate('GET', path)
+        _deny = self._family_gate('GET', path)
+        if _deny:
+            return self._json(403, _deny)
 
         if path == '/family/summary':
             return self._family_summary()
+        if path == '/family/me':
+            return self._family_me()
         if path == '/list':
             return self._list()
         if path == '/catalog':
@@ -784,6 +1003,9 @@ class Handler(BaseHTTPRequestHandler):
             device = self._device_arg()
             if not device:
                 return self._json(400, {'ok': False, 'error': 'bad device'})
+            if not self._allows_device(device):
+                return self._json(403, {'ok': False, 'error': 'device_not_in_family',
+                                        'message': '这台设备不在你的家庭里'})
             doc = read_json_file(os.path.join(STATE_DIR, device + '.json'), {})
             return self._json(200, {'ok': True, 'device': device,
                                     'state': doc.get('state'),
@@ -807,64 +1029,130 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {'ok': True, 'devices': len(os.listdir(DATA)) if os.path.isdir(DATA) else 0})
         return self._json(404, {'ok': False, 'error': 'not found'})
 
-    # ---------- 家庭（影子实验用的最小接口） ----------
+    # ---------- 家庭（v2） ----------
 
-    def _family_summary(self):
-        members = family_members()
-        doc = read_json_file(FAMILY_FILE, {})
-        named = {}
-        for it in (doc.get('devices') or []):
-            if isinstance(it, dict):
-                named[safe_id(str(it.get('deviceId') or ''))] = label(it.get('name'), 40)
+    def _family_create(self):
+        """创建家庭：返回 8 位家庭码 + 家庭密钥（只回这一次，之后凭码再加入）。"""
+        payload = self._read_json()
+        if not isinstance(payload, dict):
+            return self._json(400, {'ok': False, 'error': 'bad json'})
+        device = safe_id(payload.get('deviceId'))
+        if not device:
+            return self._json(400, {'ok': False, 'error': 'bad device'})
+        fam_exist, _ = family_by_device(device)
+        if fam_exist:
+            return self._json(409, {'ok': False, 'error': 'already_in_family',
+                                    'familyId': fam_exist.get('familyId')})
+        import secrets as _secrets
+        fam = {
+            'familyId': 'f_' + _secrets.token_hex(4),
+            'name': label(payload.get('name'), 20) or '我的家',
+            'code': gen_family_code(),
+            'key': gen_token(32),
+            'createdAt': int(time.time() * 1000),
+            'devices': [{
+                'deviceId': device,
+                'role': 'owner',
+                'name': label(payload.get('deviceName'), 40) or '我',
+                'addedAt': int(time.time() * 1000),
+            }],
+        }
+        if not save_family(fam):
+            return self._json(500, {'ok': False, 'error': 'write failed'})
+        meta = read_meta(device)
+        meta['familyId'] = fam['familyId']
+        write_meta(device, meta)
+        print('family created: %s by %s' % (fam['familyId'], device), flush=True)
+        return self._json(200, {'ok': True, 'familyId': fam['familyId'],
+                                'name': fam['name'], 'code': fam['code'],
+                                'key': fam['key'], 'role': 'owner'})
 
-        unclaimed = []
-        if os.path.isdir(DATA):
-            for dev in sorted(os.listdir(DATA)):
-                d = os.path.join(DATA, dev)
-                if not os.path.isdir(d) or dev in members:
-                    continue
-                meta = read_meta(dev)
-                unclaimed.append({
-                    'deviceId': dev,
-                    'model': label(meta.get('model'), 40),
-                    'versionName': label(meta.get('versionName'), 20),
-                    'lastSeen': meta.get('lastSeen') or 0,
-                })
+    def _family_join(self):
+        payload = self._read_json()
+        if not isinstance(payload, dict):
+            return self._json(400, {'ok': False, 'error': 'bad json'})
+        code = (label(payload.get('code'), 32) or '').strip()
+        device = safe_id(payload.get('deviceId'))
+        if not code or not device:
+            return self._json(400, {'ok': False, 'error': 'bad code or device'})
+        fam = family_by_code(code)
+        if not fam:
+            # 失败也记账，便于发现有人拿码试
+            AppLog = None
+            print('join failed: bad code from %s (%s)' % (device, self.address_string()), flush=True)
+            return self._json(404, {'ok': False, 'error': 'code_not_found'})
+        other, _ = family_by_device(device)
+        if other and other.get('familyId') != fam.get('familyId'):
+            return self._json(409, {'ok': False, 'error': 'already_in_other_family'})
+        arr = fam.setdefault('devices', [])
+        for it in arr:
+            if isinstance(it, dict) and safe_id(str(it.get('deviceId') or '')) == device:
+                break
+        else:
+            arr.append({'deviceId': device, 'role': 'admin',
+                        'name': label(payload.get('deviceName'), 40) or '',
+                        'addedAt': int(time.time() * 1000)})
+        if not save_family(fam):
+            return self._json(500, {'ok': False, 'error': 'write failed'})
+        meta = read_meta(device)
+        meta['familyId'] = fam['familyId']
+        write_meta(device, meta)
+        return self._json(200, {'ok': True, 'familyId': fam['familyId'],
+                                'name': fam.get('name'), 'key': fam.get('key'),
+                                'role': 'admin'})
 
-        with _DRY_LOCK:
-            _flush_dryrun_locked()
-        dry = read_json_file(os.path.join(DRYRUN_DIR, 'summary.json'), {})
-
-        return self._json(200, {
+    def _family_me(self):
+        c = self._caller_cached()
+        fam = c['family'] if isinstance(c.get('family'), dict) else None
+        out = {
             'ok': True,
-            'mode': FAMILY_MODE,
-            'minAdminCode': MIN_ADMIN_CODE,
-            'familyFile': {'path': FAMILY_FILE, 'exists': os.path.isfile(FAMILY_FILE)},
-            'members': [{'deviceId': k, 'role': v, 'name': named.get(k, '')}
-                        for k, v in sorted(members.items())],
-            'unclaimed': unclaimed,
-            'dryrun': {
-                'control': _dry['control'],
-                'admin': _dry['admin'][-50:],
-            },
-        })
+            'super': bool(c['super']),
+            'device': c['device'],
+            'hasFamily': fam is not None,
+        }
+        if fam:
+            members = []
+            for it in (fam.get('devices') or []):
+                if not isinstance(it, dict):
+                    continue
+                members.append({
+                    'deviceId': safe_id(str(it.get('deviceId') or '')),
+                    'role': str(it.get('role') or 'member'),
+                    'name': label(it.get('name'), 40),
+                    'addedAt': it.get('addedAt') or 0,
+                })
+            out.update({
+                'familyId': fam.get('familyId'),
+                'name': fam.get('name'),
+                'role': c['role'],
+                'members': members,
+            })
+            # 家庭码只给 owner（以及超管）看，避免成员手机被借走就泄露
+            if c['role'] == 'owner' or c['super']:
+                out['code'] = fam.get('code')
+        return self._json(200, out)
 
     def _family_add_device(self):
+        c = self._caller_cached()
         payload = self._read_json()
         if not isinstance(payload, dict):
             return self._json(400, {'ok': False, 'error': 'bad json'})
         device = safe_id(payload.get('device'))
-        role = label(payload.get('role'), 10) or 'member'
-        name = label(payload.get('name'), 40)
         if not device:
             return self._json(400, {'ok': False, 'error': 'bad device'})
-        if role not in ('owner', 'admin', 'member'):
+        role = label(payload.get('role'), 10) or 'member'
+        if role not in ('admin', 'member'):
             role = 'member'
-        doc = read_json_file(FAMILY_FILE, {})
-        doc.setdefault('familyId', 'f_default')
-        doc.setdefault('name', '家')
-        doc.setdefault('createdAt', int(time.time() * 1000))
-        arr = doc.setdefault('devices', [])
+        name = label(payload.get('name'), 40)
+        fam = c['family'] if isinstance(c.get('family'), dict) else None
+        if fam is None and not c['super']:
+            return self._json(403, {'ok': False, 'error': 'admin_requires_family'})
+        if fam is None:
+            fid = safe_id(payload.get('familyId'))
+            fam = families().get(fid)
+            if fam is None:
+                return self._json(404, {'ok': False, 'error': 'family_not_found'})
+        arr = fam.setdefault('devices', [])
         for it in arr:
             if isinstance(it, dict) and safe_id(str(it.get('deviceId') or '')) == device:
                 it['role'] = role
@@ -874,22 +1162,116 @@ class Handler(BaseHTTPRequestHandler):
         else:
             arr.append({'deviceId': device, 'role': role, 'name': name,
                         'addedAt': int(time.time() * 1000)})
-        try:
-            os.makedirs(os.path.dirname(FAMILY_FILE), exist_ok=True)
-            tmp = FAMILY_FILE + '.tmp'
-            with open(tmp, 'w', encoding='utf-8') as f:
-                json.dump(doc, f, ensure_ascii=False, indent=2)
-            os.replace(tmp, FAMILY_FILE)
-        except Exception as e:
-            return self._json(500, {'ok': False, 'error': 'write failed: %s' % e})
-        return self._json(200, {'ok': True, 'device': device, 'role': role})
+        if not save_family(fam):
+            return self._json(500, {'ok': False, 'error': 'write failed'})
+        meta = read_meta(device)
+        meta['familyId'] = fam.get('familyId')
+        write_meta(device, meta)
+        print('family add: %s -> %s' % (device, fam.get('familyId')), flush=True)
+        return self._json(200, {'ok': True, 'device': device, 'role': role,
+                                'familyId': fam.get('familyId')})
+
+    def _family_remove_device(self):
+        c = self._caller_cached()
+        payload = self._read_json()
+        device = safe_id((payload or {}).get('device')) if isinstance(payload, dict) else ''
+        if not device:
+            return self._json(400, {'ok': False, 'error': 'bad device'})
+        fam = c['family'] if isinstance(c.get('family'), dict) else None
+        if fam is None and not c['super']:
+            return self._json(403, {'ok': False, 'error': 'admin_requires_family'})
+        if fam is None:
+            fam = families().get(safe_id((payload or {}).get('familyId')))
+            if fam is None:
+                return self._json(404, {'ok': False, 'error': 'family_not_found'})
+        arr = fam.get('devices') or []
+        target_role = ''
+        for it in arr:
+            if isinstance(it, dict) and safe_id(str(it.get('deviceId') or '')) == device:
+                target_role = str(it.get('role') or 'member')
+        if target_role == 'owner' and not c['super']:
+            return self._json(403, {'ok': False, 'error': 'cannot_remove_owner'})
+        if c['role'] == 'admin' and target_role == 'admin' and not c['super']:
+            return self._json(403, {'ok': False, 'error': 'admin_cannot_remove_admin'})
+        fam['devices'] = [it for it in arr
+                          if not (isinstance(it, dict)
+                                  and safe_id(str(it.get('deviceId') or '')) == device)]
+        if not save_family(fam):
+            return self._json(500, {'ok': False, 'error': 'write failed'})
+        return self._json(200, {'ok': True, 'removed': device})
+
+    def _family_leave(self):
+        c = self._caller_cached()
+        fam = c['family'] if isinstance(c.get('family'), dict) else None
+        if fam is None:
+            return self._json(400, {'ok': False, 'error': 'not_in_family'})
+        dev = c['device']
+        if not dev:
+            return self._json(400, {'ok': False, 'error': 'bad device'})
+        arr = fam.get('devices') or []
+        for it in arr:
+            if isinstance(it, dict) and safe_id(str(it.get('deviceId') or '')) == dev:
+                if str(it.get('role') or '') == 'owner':
+                    return self._json(403, {'ok': False, 'error': 'owner_cannot_leave'})
+        fam['devices'] = [it for it in arr
+                          if not (isinstance(it, dict)
+                                  and safe_id(str(it.get('deviceId') or '')) == dev)]
+        if not save_family(fam):
+            return self._json(500, {'ok': False, 'error': 'write failed'})
+        return self._json(200, {'ok': True, 'left': dev})
+
+    def _family_summary(self):
+        """诊断用：家庭、成员、未归属设备、影子统计。enforce 下要求家庭密钥或超管。"""
+        c = self._caller_cached()
+        if FAMILY_MODE == 'enforce' and not (c['super'] or c['family'] is not None):
+            return self._json(403, {'ok': False, 'error': 'admin_requires_family'})
+        members = family_members()
+        unclaimed = []
+        if os.path.isdir(DATA):
+            for dev in sorted(os.listdir(DATA)):
+                if not os.path.isdir(os.path.join(DATA, dev)) or dev in members:
+                    continue
+                meta = read_meta(dev)
+                unclaimed.append({
+                    'deviceId': dev,
+                    'model': label(meta.get('model'), 40),
+                    'versionName': label(meta.get('versionName'), 20),
+                    'lastSeen': meta.get('lastSeen') or 0,
+                })
+        with _DRY_LOCK:
+            _flush_dryrun_locked()
+        dry = read_json_file(os.path.join(DRYRUN_DIR, 'summary.json'), {})
+        fams = []
+        for fam in families().values():
+            fams.append({
+                'familyId': fam.get('familyId'),
+                'name': fam.get('name'),
+                'members': len(fam.get('devices') or []),
+                'createdAt': fam.get('createdAt') or 0,
+            })
+        return self._json(200, {
+            'ok': True,
+            'mode': FAMILY_MODE,
+            'minAdminCode': MIN_ADMIN_CODE,
+            'supremeCount': len(supreme_ids()),
+            'families': fams,
+            'unclaimed': [] if not (c['super'] or FAMILY_MODE != 'enforce') else unclaimed,
+            'dryrun': {'control': _dry['control'], 'admin': _dry['admin'][-50:]},
+        })
 
     def _list(self):
+        # 作用域：超管看全部；家庭成员只看本家庭；影子阶段照旧全给
+        c = self._caller_cached()
+        allowed = None
+        if not c['super'] and c['family'] is not None and FAMILY_MODE == 'enforce':
+            allowed = self._family_device_ids(c['family'])
         devices = []
         if os.path.isdir(DATA):
             for device in sorted(os.listdir(DATA)):
                 d = os.path.join(DATA, device)
                 if not os.path.isdir(d):
+                    continue
+                if allowed is not None and device not in allowed:
                     continue
                 meta = read_meta(device)
                 count = 0
@@ -947,6 +1329,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _tail(self):
         device = self._device_arg()
+        if device and not self._allows_device(device):
+            return self._json(403, {'ok': False, 'error': 'device_not_in_family',
+                                    'message': '这台设备不在你的家庭里'})
         qs = parse_qs(urlparse(self.path).query)
         try:
             limit = min(int((qs.get('limit') or ['300'])[0]), 2000)
@@ -960,6 +1345,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _export(self):
         device = self._device_arg()
+        if device and not self._allows_device(device):
+            return self._json(403, {'ok': False, 'error': 'device_not_in_family',
+                                    'message': '这台设备不在你的家庭里'})
         meta = read_meta(device)
         rows = list(iter_entries(device))
         rows.sort(key=lambda r: int(r.get('t') or 0))

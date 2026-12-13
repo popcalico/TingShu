@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../core/network/guard_interceptor.dart';
 import '../core/theme/ting_theme.dart';
 import '../services/device_stats.dart';
+import '../services/family.dart';
 import '../services/log_reporter.dart';
 import '../services/network_guard.dart';
 import '../services/remote_service.dart';
@@ -32,7 +33,7 @@ class _RemotePageState extends State<RemotePage> {
     BaseOptions(
       connectTimeout: const Duration(seconds: 8),
       receiveTimeout: const Duration(seconds: 12),
-      headers: {'X-TS-Token': LogReporter.token},
+      headers: Family.instance.headers(),
     ),
   )..interceptors.add(const NetGuardInterceptor(name: 'remote-admin'));
 
@@ -63,7 +64,19 @@ class _RemotePageState extends State<RemotePage> {
     super.dispose();
   }
 
+  /// 没有家庭（也不是超管）时，服务端不会给任何日志/状态；
+  /// 与其显示"HTTP 403"，不如直接告诉他去创建或加入家庭。
+  bool get _needFamily => !Family.instance.canManage;
+
   Future<void> _loadDevices() async {
+    if (_needFamily) {
+      setState(() {
+        _loading = false;
+        _error = '远程恢复需要家庭：先创建或加入家庭，才能看到家里那台手机。\n'
+            '（设置 → 家庭）';
+      });
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;

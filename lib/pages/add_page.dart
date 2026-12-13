@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/features.dart';
 import '../core/theme/ting_theme.dart';
 import '../models/ting.dart';
 import '../services/bili_source.dart';
@@ -52,6 +53,10 @@ class _AddPageState extends State<AddPage> {
   void initState() {
     super.initState();
     _mode = Library.instance.source;
+    // 1.2.0：夸克/NAS 全部下线，只留网络评书
+    if (!enableCloudSources && _mode != TingSource.bili) {
+      _mode = TingSource.bili;
+    }
     if (_mode == TingSource.quark) _loadQuark();
     if (_mode == TingSource.nas) _loadNas();
   }
@@ -275,7 +280,7 @@ class _AddPageState extends State<AddPage> {
         child: Column(
           children: [
             const TingBar(title: '添加评书'),
-            _modeSwitch(),
+            if (enableCloudSources) _modeSwitch(),
             const SizedBox(height: 14),
             Expanded(child: _body()),
           ],

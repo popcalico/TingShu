@@ -75,6 +75,10 @@ class LogReporter {
   /// 有没有配令牌。没配就不发请求，免得撞 401 刷屏
   static bool get hasToken => token.isNotEmpty;
 
+  /// 额外的请求头（家庭/设备/版本），由 main 启动时注入。
+  /// 这里不 import Family：Family 要用 LogReporter，直接互相 import 会成环。
+  static Map<String, String> Function()? extraHeaders;
+
   static const _kLastSent = 'ts_log_sent_at';
 
   final Dio _dio = Dio(BaseOptions(
@@ -82,7 +86,13 @@ class LogReporter {
     receiveTimeout: const Duration(seconds: 25),
     headers: {'X-TS-Token': token},
     validateStatus: (s) => s != null && s < 500,
-  ))..interceptors.add(const NetGuardInterceptor(name: 'log'));
+  ))
+    ..interceptors.add(const NetGuardInterceptor(name: 'log'))
+    ..interceptors.add(InterceptorsWrapper(onRequest: (opt, handler) {
+      final extra = extraHeaders?.call();
+      if (extra != null) opt.headers.addAll(extra);
+      handler.next(opt);
+    }));
 
   int? _cursor;
   String? _lastError;

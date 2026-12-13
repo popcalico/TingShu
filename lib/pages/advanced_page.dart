@@ -639,15 +639,6 @@ class _AdvancedPageState extends State<AdvancedPage> {
                     ),
                     const SizedBox(height: 10),
                     BigRow(
-                      title: '更新地址',
-                      icon: Icons.link_rounded,
-                      value: UpdateService.instance.hasCustomUrl ? '手动设置' : '默认',
-                      valueColor:
-                          UpdateService.instance.hasCustomUrl ? TingColors.primary : TingColors.done,
-                      onTap: _editUpdateUrl,
-                    ),
-                    const SizedBox(height: 10),
-                    BigRow(
                       title: '打开时自动检查更新',
                       icon: Icons.system_update_alt_rounded,
                       value: UpdateService.instance.autoCheck ? '开' : '关',

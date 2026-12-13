@@ -3,16 +3,15 @@ import 'package:flutter/material.dart';
 import '../core/theme/ting_theme.dart';
 import '../services/library.dart';
 import '../services/recommend_catalog.dart';
-import '../services/nas/nas_source.dart';
 import '../services/network_guard.dart';
-import '../services/quark/quark_api.dart';
 import '../services/update_service.dart';
 import '../widgets/common.dart';
+import '../services/family.dart';
 import 'advanced_page.dart';
+import 'family_page.dart';
 import 'catalog_page.dart';
 import 'network_settings_page.dart';
 import 'remote_page.dart';
-import 'sources_page.dart';
 
 /// 设置（家属用）：只在需要配置时进来一次，老人平时不会看到这一页。
 ///
@@ -70,16 +69,6 @@ class _SettingsPageState extends State<SettingsPage> {
     return _catalogDirty ? '$_catalogCount 条 · 未同步' : '$_catalogCount 条';
   }
 
-  /// 一句话概括"书从哪儿来"：两个都配了就说两个。
-  String get _sourceText {
-    final quark = QuarkApi.instance.hasLogin;
-    final nas = NasSource.instance.configured;
-    if (quark && nas) return '网盘 + NAS';
-    if (quark) return '夸克网盘';
-    if (nas) return '家里的 NAS';
-    return '还没连';
-  }
-
   @override
   Widget build(BuildContext context) {
     final lib = Library.instance;
@@ -94,20 +83,29 @@ class _SettingsPageState extends State<SettingsPage> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(T.pagePad, 0, T.pagePad, 24),
                 children: [
-                  _section('书从哪儿来'),
+                  _section('设备与家庭'),
                   BigRow(
-                    title: '远程评书链接',
-                    icon: Icons.cloud_outlined,
-                    value: _sourceText,
-                    valueColor: (QuarkApi.instance.hasLogin || NasSource.instance.configured)
-                        ? TingColors.done
-                        : TingColors.warn,
+                    title: '家庭',
+                    icon: Icons.family_restroom_rounded,
+                    value: Family.instance.isSuper
+                        ? '最高管理权限'
+                        : (Family.instance.hasFamily
+                            ? (Family.instance.familyName.isEmpty ? '已加入' : Family.instance.familyName)
+                            : '未加入'),
+                    valueColor: Family.instance.canManage ? TingColors.done : TingColors.warn,
                     onTap: () async {
                       await Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const SourcesPage()),
+                        MaterialPageRoute(builder: (_) => const FamilyPage()),
                       );
                       if (mounted) setState(() {});
                     },
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8, left: 4),
+                    child: Text(
+                      '远程恢复、推送、看日志都需要家庭；只有同一个家庭的设备能相互管理',
+                      style: TextStyle(fontSize: 15, height: 1.5, color: TingColors.muted),
+                    ),
                   ),
                   const SizedBox(height: 22),
 

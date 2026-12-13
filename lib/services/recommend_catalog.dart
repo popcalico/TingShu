@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/network/guard_interceptor.dart';
+import 'family.dart';
 import 'log_reporter.dart';
 
 /// 名录里的一条推荐。
@@ -229,7 +230,7 @@ class RecommendCatalog {
       final res = await _dio.put<dynamic>(
         '${LogReporter.base}/catalog',
         data: jsonEncode({'items': _items.map((e) => e.toJson()).toList()}),
-        options: Options(headers: {'X-TS-Token': LogReporter.token}),
+        options: Options(headers: Family.instance.headers()),
       );
       final data = res.data;
       final ok = res.statusCode == 200 &&

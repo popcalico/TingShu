@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../core/features.dart';
 import '../core/theme/ting_theme.dart';
 import '../services/device_perms.dart';
 import '../services/backup_service.dart';
@@ -253,6 +254,7 @@ class _SetupPageState extends State<SetupPage> with WidgetsBindingObserver {
                       await _refresh();
                     },
                   ),
+                  if (enableCloudSources) ...[
                   const SizedBox(height: 26),
                   Text(
                     '可选',
@@ -277,6 +279,7 @@ class _SetupPageState extends State<SetupPage> with WidgetsBindingObserver {
                       await _refresh();
                     },
                   ),
+                  ],
                 ],
               ),
             ),

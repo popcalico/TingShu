@@ -1,10 +1,22 @@
 {
-  "_说明": "家庭名单模板。真实文件在服务器 /opt/tingshu-log/family.json，不要提交真实设备号。",
-  "familyId": "f_default",
-  "name": "家",
+  "_说明": "家庭名单模板（真实文件在服务器 /opt/tingshu-log/families/<familyId>.json，不要提交真实值）",
+  "familyId": "f_xxxxxxxx",
+  "name": "我的家",
+  "code": "Ab3!k9#Z",
+  "key": "<32位家庭密钥，只给加入过的设备>",
   "createdAt": 0,
   "devices": [
-    { "deviceId": "<家属手机 AndroID 派生号>", "role": "owner",  "name": "我",   "addedAt": 0 },
-    { "deviceId": "<老人手机>",                "role": "member", "name": "姥姥", "addedAt": 0 }
+    {
+      "deviceId": "<创建者设备号>",
+      "role": "owner",
+      "name": "我",
+      "addedAt": 0
+    },
+    {
+      "deviceId": "<老人手机>",
+      "role": "member",
+      "name": "姥姥",
+      "addedAt": 0
+    }
   ]
 }

@@ -7,6 +7,7 @@ import '../core/network/guard_interceptor.dart';
 import '../core/theme/ting_theme.dart';
 import '../models/ting.dart';
 import '../services/app_log.dart';
+import '../services/family.dart';
 import '../services/log_reporter.dart';
 import '../services/network_guard.dart';
 import 'common.dart';
@@ -41,7 +42,7 @@ Future<void> showRemotePush(
   final dio = Dio(BaseOptions(
     connectTimeout: const Duration(seconds: 8),
     receiveTimeout: const Duration(seconds: 15),
-    headers: {'X-TS-Token': LogReporter.token},
+    headers: Family.instance.headers(),
   ))..interceptors.add(const NetGuardInterceptor(name: 'push'));
 
   List<RemoteDevice> devices;

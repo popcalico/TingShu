@@ -14,7 +14,7 @@
 | 项 | 值 |
 |---|---|
 | 标准线 stable | **1.1.41（versionCode 45）**（2026-11-30 转正） |
-| 测试线 beta | **1.1.44（versionCode 48）** |
+| 测试线 beta | **1.2.0（versionCode 49）** |
 | 包名 / 签名 | `cn.tingshu.app` / `CN=TingShu`（`android/app/tingshu-release.jks`） |
 | 仓库 | https://github.com/popcalico/TingShu （public） |
 | 工程根 | `E:\pingshu\src`（git 仓库）；`E:\pingshu\安装包` 归档；`E:\pingshu\签名备份` |
@@ -94,6 +94,7 @@ TS_HOST=... TS_PWD=... python tools/deploy_server.py --stable   # 单独推标�
 | 46 | 1.1.42 | 11-30 | beta | 「换一本」加确认框 + 一键「换回去」；play.start 增 `from` 埋点（谁换的书） |
 | 47 | 1.1.43 | 11-30 | beta | **删掉「不喜欢这本，换一本」按钮**（确认框/撤销一并移除）；`from` 埋点补齐 next/prev/jump；清死代码与 lint |
 | 48 | 1.1.44 | 12-01 | beta | **日志令牌移出源码**：构建时 `--dart-define` 注入，`tools/.local.env` 本地保存；无令牌构建自动关闭上报/远程 |
+| 49 | 1.2.0 | 12-13 | beta | **大改**：夸克/NAS 下线（只留网络评书）；新增家庭（8 位码，家庭内才能看日志/远程）；删「更新地址」；超管设备白名单 |
 
 > 标记"内部迭代"的版本：当时为了联调连续 bump 了几次 build 号，没有面向用户的发布说明。
 > 代码层面的改动已合并进后续正式版本的描述里。
@@ -694,6 +695,41 @@ NDK 28.2 需手动装 · 依赖走国内镜像（`env.sh` 里 `PUB_HOSTED_URL` /
 （实测 `strings` 可查）。这次只解决了**仓库泄露**，令牌安全仍需"每设备独立令牌 + 轮换"。
 
 **核查**：analyze 0/0；108 单测绿；模拟器装 1.1.44 后服务器正常收到上报（虚拟机 17:16:44）。
+
+### 1.2.0（49）· 12-13 · 来源收敛 + 家庭权限
+
+**1. 夸克网盘 / NAS 全部下线**
+
+- 删除设置里的「远程评书链接」页与入口；添加评书页只剩搜索（三个来源 Tab 撤掉）
+- 首次配置向导里的"连接夸克网盘"一步拿掉
+- 代码保留，开关在 `lib/core/features.dart` 的 `enableCloudSources = false`，改回 true 即恢复
+- 影响面：线上 6 台设备书架共 41 本书**全部来自 bili**，无一受影响（12-13 实测）
+
+**2. 家庭（远程恢复/日志的前提）**
+
+- 新增 `pages/family_page.dart`：创建（生成 8 位码）/ 加入 / 成员列表 / 代加设备 / 移除 / 退出
+- 8 位码保证**同时含数字、大小写字母、特殊字符**（服务端 `gen_family_code` 强制）
+- 长期有效；不做重置（所以明文存于服务器 `families/<id>.json`，权限 600）
+- 服务端：`/family/create|join|me|addDevice|removeDevice|leave`，作用域按家庭隔离
+- 规则：**没有家庭 → 看不到任何服务器日志/状态**；只能管本家庭设备
+- 客户端：`services/family.dart`，凭据存 `ts_family_id` / `ts_family_key`
+
+**3. 删除「更新地址」**
+
+- 高级页那一行去掉（不再暴露/不再允许改服务器域名）
+- 保留「更新通道（标准版/测试版）」与「自动检查更新」
+
+**4. 超级管理员（我）**
+
+- 设备号 `ac24f064f9571f080` 写在服务器 `supreme.json`，**不进安装包、不进任何接口返回**
+- 跨家庭全权：不用加入家庭也能看所有设备、操作任意手机
+- 管理请求带 `X-TS-Device` / `X-TS-Version` / `X-TS-Family` / `X-TS-Family-Key`
+
+**5. 上线方式**
+
+- 服务端先上（`TS_FAMILY_MODE=dryrun` 只记录不拦截），已验证 26 条用例
+- 客户端 1.2.0 发测试线；等用户创建家庭、把姥姥加进来后，再切 `enforce`
+- **姥姥那台 1.1.41 不受影响**：被控四接口（report/state/remote/ack）永不校验家庭与版本
 
 ---
 

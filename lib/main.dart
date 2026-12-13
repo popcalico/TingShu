@@ -13,6 +13,7 @@ import 'player/ting_audio_handler.dart';
 import 'player/ting_player.dart';
 import 'services/app_log.dart';
 import 'services/backup_service.dart';
+import 'services/family.dart';
 import 'services/log_reporter.dart';
 import 'services/cache/cache_engine.dart';
 import 'services/history.dart';
@@ -245,7 +246,10 @@ class _BootPageState extends State<BootPage> with WidgetsBindingObserver {
         CacheEngine.instance.load(),
         PlayHistory.instance.load(),
         UpdateService.instance.load(),
+        Family.instance.load(),
       ]).timeout(const Duration(seconds: 8));
+      // 家庭/设备/版本请求头：日志、远程、名录统一带上
+      LogReporter.extraHeaders = () => Family.instance.headers();
     } catch (_) {}
 
     try {
