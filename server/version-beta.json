@@ -3,6 +3,6 @@
   "versionName": "1.2.7",
   "url": "https://ali.popcalico.top/tingshu/tingshu-beta.apk",
   "size": 38753431,
-  "notes": "统一异常文案；文档澄清单包",
+  "notes": "异常文案统一（不再显示 DioException 原文）；根 README 重写",
   "force": false
 }
