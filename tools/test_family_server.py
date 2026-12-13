@@ -141,6 +141,21 @@ def main():
         call('POST', '/remote/ack', {'deviceId': 'devZ', 'id': 0, 'ok': True, 'message': 'x'},
              label='陌生人回执（永远允许）')
 
+        # --- 6.5 名录按家庭私有 ---
+        call('GET', '/catalog', hdr=A, label='家庭默认名录')
+        put = call('PUT', '/catalog', {'items': [{'title': '自家名录唯一一条', 'author': 'x'}]},
+                   hdr=A, label='写本家庭名录')
+        assert put and put.get('scope') == 'family', put
+        got = call('GET', '/catalog', hdr=A, label='读回本家庭名录')
+        assert got and got.get('scope') == 'family' and got['items'][0]['title'] == '自家名录唯一一条', got
+        # 别的家庭拿不到这份
+        other = call('POST', '/family/create', {'deviceId': 'devOther', 'name': '别人家'},
+                     label='另建一个家庭')
+        O = {'X-TS-Family': other['familyId'], 'X-TS-Family-Key': other['key'],
+             'X-TS-Device': 'devOther', 'X-TS-Version': '50'}
+        d2 = call('GET', '/catalog', hdr=O, label='别的家庭看到的是默认名录')
+        assert d2 and d2.get('scope') == 'default', d2
+
         # --- 7 退出家庭 ---
         call('POST', '/family/leave', hdr=B, label='成员退出家庭')
         call('GET', '/list', hdr=B, expect=403, label='退出后不能再看')

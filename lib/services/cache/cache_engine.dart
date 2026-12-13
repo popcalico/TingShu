@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/network/guard_interceptor.dart';
 import '../../models/ting.dart';
@@ -74,7 +75,28 @@ class CacheEngine extends ChangeNotifier {
   static final CacheEngine instance = CacheEngine._();
 
   /// 缓存上限：10GB
-  static const int maxBytes = 10 * 1024 * 1024 * 1024;
+  /// 默认上限 10G；用户可在「设置 → 缓存占用」里改成 5/10/20/30/50G
+  static const int defaultMaxBytes = 10 * 1024 * 1024 * 1024;
+  static const _kLimitGb = 'ts_cache_limit_gb';
+
+  int _maxBytes = defaultMaxBytes;
+
+  /// 当前上限（可配置）
+  int get maxBytes => _maxBytes;
+
+  int get limitGb => (_maxBytes / (1024 * 1024 * 1024)).round().clamp(1, 200);
+
+  /// 改上限：立即生效，超了马上按规则淘汰
+  Future<void> setLimitGb(int gb) async {
+    final v = gb.clamp(1, 200);
+    _maxBytes = v * 1024 * 1024 * 1024;
+    try {
+      final sp = await SharedPreferences.getInstance();
+      await sp.setInt(_kLimitGb, v);
+    } catch (_) {}
+    notifyListeners();
+    await evictIfNeeded();
+  }
 
   late Directory _dir;
   final Map<String, CacheEntry> _index = {};
@@ -100,7 +122,7 @@ class CacheEngine extends ChangeNotifier {
 
   bool get ready => _ready;
   int get usedBytes => _usedBytes;
-  int get limitBytes => maxBytes;
+  int get limitBytes => _maxBytes;
 
   double get usedRatio => (_usedBytes / maxBytes).clamp(0.0, 1.0);
 
@@ -111,6 +133,13 @@ class CacheEngine extends ChangeNotifier {
       sha1.convert(utf8.encode('${source.id}|$bookId|$chapterKey')).toString();
 
   Future<void> load() async {
+    try {
+      final sp = await SharedPreferences.getInstance();
+      final gb = sp.getInt(_kLimitGb);
+      if (gb != null && gb > 0) {
+        _maxBytes = gb.clamp(1, 200) * 1024 * 1024 * 1024;
+      }
+    } catch (_) {}
     if (_ready) return;
     final base = await getExternalStorageDirectory() ?? await getApplicationSupportDirectory();
     _dir = Directory('${base.path}/ting_audio');
@@ -351,7 +380,7 @@ class CacheEngine extends ChangeNotifier {
 
   /// 超过上限就删——先删"已听完"的，再按最久未听排
   Future<void> evictIfNeeded({String? protectKey}) async {
-    if (_usedBytes <= maxBytes) return;
+    if (_usedBytes <= _maxBytes) return;
     final victims = _index.values.where((e) => e.key != protectKey).toList()
       ..sort((a, b) {
         if (a.finished != b.finished) return a.finished ? -1 : 1;
@@ -359,7 +388,7 @@ class CacheEngine extends ChangeNotifier {
       });
 
     for (final v in victims) {
-      if (_usedBytes <= maxBytes * 0.85) break; // 一次多腾一点，避免每回都触发淘汰
+      if (_usedBytes <= _maxBytes * 0.85) break; // 一次多腾一点，避免每回都触发淘汰
       await _remove(v.key);
     }
     await _persist();

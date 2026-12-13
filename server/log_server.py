@@ -967,9 +967,20 @@ class Handler(BaseHTTPRequestHandler):
         if not clean:
             return self._json(400, {'ok': False, 'error': '名录不能为空'})
 
+        c = self._caller_cached()
+        fam = c['family'] if isinstance(c.get('family'), dict) else None
+        if fam is not None:
+            fam['catalog'] = clean
+            fam['catalogAt'] = int(time.time() * 1000)
+            if not save_family(fam):
+                return self._json(500, {'ok': False, 'error': 'write failed'})
+            print('family catalog updated: %s %d items' % (fam.get('familyId'), len(clean)), flush=True)
+            return self._json(200, {'ok': True, 'scope': 'family', 'count': len(clean),
+                                    'updatedAt': fam['catalogAt']})
         doc = write_catalog(clean)
-        print('catalog updated: %d items' % len(clean), flush=True)
-        return self._json(200, {'ok': True, 'count': len(clean), 'updatedAt': doc['updatedAt']})
+        print('catalog updated (global): %d items' % len(clean), flush=True)
+        return self._json(200, {'ok': True, 'scope': 'default', 'count': len(clean),
+                                'updatedAt': doc['updatedAt']})
 
     def do_DELETE(self):
         path = urlparse(self.path).path
@@ -1320,6 +1331,26 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(200, {'ok': True, 'devices': devices})
 
     def _catalog_get(self):
+        # 1.2.2：名录按家庭私有。家庭里存过自己的一份就用它，
+        # 没存过就用服务器默认（= 全局那份）。
+        c = self._caller_cached()
+        fam = c['family'] if isinstance(c.get('family'), dict) else None
+        if fam is not None:
+            items = fam.get('catalog')
+            if isinstance(items, list) and items:
+                return self._json(200, {
+                    'ok': True, 'scope': 'family',
+                    'count': len(items), 'items': items,
+                    'updatedAt': fam.get('catalogAt') or 0,
+                })
+            doc = read_catalog()
+            return self._json(200, {
+                'ok': True, 'scope': 'default',
+                'version': doc.get('version') or 1,
+                'updatedAt': doc.get('updatedAt') or '',
+                'count': len(doc.get('items') or []),
+                'items': doc.get('items') or [],
+            })
         doc = read_catalog()
         items = doc.get('items') or []
         try:

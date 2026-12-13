@@ -10,6 +10,7 @@ import '../widgets/common.dart';
 import '../widgets/update_prompt.dart';
 import '../services/family.dart';
 import 'advanced_page.dart';
+import 'cache_page.dart';
 import 'family_page.dart';
 import 'log_page.dart';
 import 'catalog_page.dart';
@@ -106,7 +107,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   const Padding(
                     padding: EdgeInsets.only(top: 8, left: 4),
                     child: Text(
-                      '远程恢复、推送、看日志都需要家庭；只有同一个家庭的设备能相互管理',
+                      '远程恢复、看日志都需要家庭，且只能管本家庭的设备',
                       style: TextStyle(fontSize: 15, height: 1.5, color: TingColors.muted),
                     ),
                   ),
@@ -116,13 +117,18 @@ class _SettingsPageState extends State<SettingsPage> {
                   BigRow(
                     title: '缓存占用',
                     icon: Icons.sd_storage_rounded,
-                    value: '${fmtBytes(CacheEngine.instance.usedBytes)} / 10 G',
-                    onTap: _confirmClearCache,
+                    value: '${fmtBytes(CacheEngine.instance.usedBytes)} / ${CacheEngine.instance.limitGb} G',
+                    onTap: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const CachePage()),
+                      );
+                      if (mounted) setState(() {});
+                    },
                   ),
                   const Padding(
                     padding: EdgeInsets.only(top: 8, left: 4),
                     child: Text(
-                      '边听边存，最多 10G。存满自动删最早听过的，最近听过的会留着。点一下可清空。',
+                      '边听边存；满了自动删最早听过的。点一下改上限或清空。',
                       style: TextStyle(fontSize: 15, height: 1.5, color: TingColors.muted),
                     ),
                   ),
@@ -162,8 +168,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   const Padding(
                     padding: EdgeInsets.only(top: 8, left: 4),
                     child: Text(
-                      '「推荐一本」给老人挑书的顺序，就按这份名录走。'
-                      '可以在这台手机上改、排序，再同步给所有手机。',
+                      '「推荐一本」按这份名录挑书；改过之后就用自己家的，不再跟服务器同步。',
                       style: TextStyle(fontSize: 15, height: 1.5, color: TingColors.muted),
                     ),
                   ),
@@ -201,8 +206,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 4),
                     child: Text(
-                      '老人误触跳走之后，在这里挑一个"误触之前"的时间点，'
-                      '他手机上大约 10 秒内回到那儿。',
+                      '老人误触跳走后，在这里点一下就能把他拉回原位。',
                       style: TextStyle(fontSize: 15, height: 1.55, color: TingColors.muted),
                     ),
                   ),
@@ -247,32 +251,6 @@ class _SettingsPageState extends State<SettingsPage> {
 
 
   // ---------- 缓存与更新（1.2.1 起从「高级」移到这一页） ----------
-
-  Future<void> _confirmClearCache() async {
-    final cache = CacheEngine.instance;
-    if (cache.usedBytes <= 0) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('清空已存的声音？', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
-        content: Text(
-          '会删掉 ${fmtBytes(cache.usedBytes)} 已下载的声音，书和听到哪儿不会丢。',
-          style: const TextStyle(fontSize: T.fontBody, height: 1.5),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('不了')),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('清空', style: TextStyle(color: TingColors.warn)),
-          ),
-        ],
-      ),
-    );
-    if (ok == true) {
-      await cache.clearAll();
-      if (mounted) setState(() {});
-    }
-  }
 
   Future<void> _checkUpdate() async {
     final svc = UpdateService.instance;

@@ -173,11 +173,8 @@ class _AdvancedPageState extends State<AdvancedPage> {
       builder: (ctx) => AlertDialog(
         title: const Text('书架备份', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
         content: Text(
-          '书架和"听到哪儿"会自动存一份到：\n'
-          '文件管理 → 下载 → 听评书 → 听评书-备份.json\n\n'
-          '上次备份：$_backupText\n\n'
-          '手机重装、换新手机之后，会自动把书架和设置恢复回来。\n'
-          '备份里没有账号密码，夸克要重新登录一次。',
+          '存在 下载/听评书/听评书-备份.json，换手机能自动恢复。\n'
+          '上次备份：$_backupText',
           style: const TextStyle(fontSize: 17, height: 1.6),
         ),
         actions: [
@@ -370,9 +367,8 @@ class _AdvancedPageState extends State<AdvancedPage> {
       builder: (ctx) => AlertDialog(
         title: const Text('清除全部数据？', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
         content: const Text(
-          '会删掉：书架、听到哪儿、已缓存的声音、夸克登录、更新设置。\n\n'
-          '书本身还在网盘和 B 站上，不会丢，重新添加就行。\n\n'
-          '注意：通知、后台、安装这三项系统授权不会被重置。',
+          '会删掉：书架、听到哪儿、已缓存的声音、更新设置。\n'
+          '书还在 B 站上，重新搜索添加就行。',
           style: TextStyle(fontSize: 17, height: 1.55),
         ),
         actions: [

@@ -89,9 +89,8 @@ class _NetworkSettingsPageState extends State<NetworkSettingsPage> {
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     child: Text(
                       lib.wifiOnly
-                          ? '开启后：移动数据下不播放还没存到手机里的回目、不缓存、'
-                              '不检查更新、不上报日志。已经存过的照常听。'
-                          : '关闭后：移动数据也会联网播放、缓存和更新，请注意流量。',
+                          ? '开启后：移动数据下不联网下载，已存过的照常听。'
+                          : '关闭后：移动数据也会联网下载，注意流量。',
                       style: const TextStyle(fontSize: 15, height: 1.55, color: TingColors.muted),
                     ),
                   ),
@@ -126,9 +125,7 @@ class _NetworkSettingsPageState extends State<NetworkSettingsPage> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: const Text(
-                      '为什么要有这个开关：老人不小心点开一集，几十兆流量就没了。'
-                      '开着它，只有连 WiFi 时才会下载新内容；'
-                      '已经存到手机里的，走流量也能照常听。',
+                      '老人误点一集就是几十兆流量。开着它，只有 WiFi 才下载新内容。',
                       style: TextStyle(fontSize: 15, height: 1.6, color: TingColors.primary),
                     ),
                   ),

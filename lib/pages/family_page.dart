@@ -128,8 +128,7 @@ class _FamilyPageState extends State<FamilyPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              '填老人那台手机的设备号（在它的旧版 App 上看不到，需要从服务器记录里拿）。\n'
-              '加进来之后，你就能远程恢复/推送它。',
+              '填那台手机的设备号，加进来后就能远程恢复/推送它。',
               style: TextStyle(fontSize: 15, height: 1.5, color: TingColors.muted),
             ),
             const SizedBox(height: 12),

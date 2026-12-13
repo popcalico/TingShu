@@ -72,6 +72,7 @@ class RecommendCatalog {
   static const _kItems = 'ts_rec_catalog';
   static const _kAt = 'ts_rec_catalog_at';
   static const _kDirty = 'ts_rec_catalog_dirty';
+  static const _kCustom = 'ts_rec_catalog_custom';
 
   /// 多久去服务器看一眼。名录是人工维护的，一天两次足够。
   static const staleAfter = Duration(hours: 12);
@@ -89,6 +90,11 @@ class RecommendCatalog {
   /// 手机上改过、还没同步到服务器
   bool _dirty = false;
   bool get dirty => _dirty;
+
+  /// 这份名录是"自己家的"（改过或拉到了家庭私有的那份）：
+  /// 为 true 时不再从服务器默认名录同步（1.2.2 起名录按家庭私有）
+  bool _custom = false;
+  bool get custom => _custom;
 
   List<RecommendItem> get items => List.unmodifiable(_items);
   DateTime? get updatedAt => _updatedAt;
@@ -127,6 +133,7 @@ class RecommendCatalog {
       final ms = sp.getInt(_kAt) ?? 0;
       if (ms > 0) _updatedAt = DateTime.fromMillisecondsSinceEpoch(ms);
       _dirty = sp.getBool(_kDirty) ?? false;
+      _custom = sp.getBool(_kCustom) ?? false;
       debugPrint('[catalog] 本地名录 ${_items.length} 条${_dirty ? "（有未同步修改）" : ""}');
     } catch (e) {
       debugPrint('[catalog] 读本地名录失败：$e');
@@ -138,12 +145,39 @@ class RecommendCatalog {
   /// 失败不影响推荐——继续用本地那份旧的，总比没有好。
   Future<void> ensureFresh() async {
     await load();
+    if (_custom) return;      // 自己家的名录，不再跟服务器同步
     if (!_stale) return;
     await refresh();
   }
 
   /// 强制去服务器拉一份（家属在设置里点"更新名录"也是走这里）
   Future<bool> refresh() async {
+    // 有家庭时先问服务器"我们家有没有自己的一份"
+    Map<String, dynamic>? famDoc;
+    try {
+      final res = await _dio.get<dynamic>(
+        '${LogReporter.base}/catalog',
+        options: Options(headers: Family.instance.headers()),
+      );
+      final body = res.data;
+      if (body is Map && body['scope'] == 'family') {
+        famDoc = body.cast<String, dynamic>();
+      }
+    } catch (_) {}
+    if (famDoc != null) {
+      final items = parse(jsonEncode(famDoc['items']));
+      if (items.isNotEmpty) {
+        _items = items;
+        _updatedAt = DateTime.now();
+        _custom = true;          // 家里那份就是"自己家的"
+        _dirty = false;
+        _lastError = null;
+        await _save();
+        debugPrint('[catalog] 用家庭名录，${items.length} 条');
+        return true;
+      }
+    }
+
     try {
       final res = await _dio.get<dynamic>(
         url,
@@ -177,12 +211,14 @@ class RecommendCatalog {
   Future<void> replaceAll(List<RecommendItem> items) async {
     _items = List.unmodifiable(items);
     _dirty = true;
+    _custom = true;
     await _save();
   }
 
   Future<void> add(RecommendItem item) async {
     _items = List.unmodifiable([..._items, item]);
     _dirty = true;
+    _custom = true;
     await _save();
   }
 
@@ -192,6 +228,7 @@ class RecommendCatalog {
     next[index] = item;
     _items = List.unmodifiable(next);
     _dirty = true;
+    _custom = true;
     await _save();
   }
 
@@ -200,6 +237,7 @@ class RecommendCatalog {
     final next = [..._items]..removeAt(index);
     _items = List.unmodifiable(next);
     _dirty = true;
+    _custom = true;
     await _save();
   }
 
@@ -213,6 +251,7 @@ class RecommendCatalog {
     next.insert(to, it);
     _items = List.unmodifiable(next);
     _dirty = true;
+    _custom = true;
     await _save();
   }
 
@@ -241,6 +280,7 @@ class RecommendCatalog {
         return false;
       }
       _dirty = false;
+      _custom = true;          // 推上去之后就是"自己家的"，不再被默认名录覆盖
       _updatedAt = DateTime.now();
       _lastError = null;
       await _save();
@@ -265,6 +305,7 @@ class RecommendCatalog {
       );
       await sp.setInt(_kAt, _updatedAt?.millisecondsSinceEpoch ?? 0);
       await sp.setBool(_kDirty, _dirty);
+      await sp.setBool(_kCustom, _custom);
     } catch (_) {}
   }
 
