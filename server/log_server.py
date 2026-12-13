@@ -58,6 +58,116 @@ REMOTE_DIR = os.environ.get('TS_REMOTE_DIR', '/opt/tingshu-log/remote')
 
 SAFE = re.compile(r'[^A-Za-z0-9_.-]')
 
+# ---------------------------------------------------------------------------
+# 家庭（2026-12-13 起的**影子实验**）
+#
+# 目的：验证"只有同一个家庭的设备可以相互管理"这套判定，**不改变任何现有行为**。
+#
+#   TS_FAMILY_MODE=off     完全关闭（等于没有这段代码）
+#   TS_FAMILY_MODE=dryrun  默认：所有接口照常放行，只记录"如果开启会拦谁"
+#   TS_FAMILY_MODE=enforce 真正拦截（本阶段**不启用**）
+#
+# 被控类接口（上报/心跳/取指令/回执）**任何模式下都不拦**——
+# 那是老人机活下去的四个接口，改造绝不能碰。
+# ---------------------------------------------------------------------------
+FAMILY_FILE = os.environ.get('TS_FAMILY_FILE', '/opt/tingshu-log/family.json')
+DRYRUN_DIR = os.environ.get('TS_DRYRUN_DIR', '/opt/tingshu-log/dryrun')
+FAMILY_MODE = (os.environ.get('TS_FAMILY_MODE', 'dryrun') or 'dryrun').strip().lower()
+
+# 老人机用的四个接口 + 存活检查：永不拦
+CONTROL_ROUTES = {
+    ('POST', '/report'), ('POST', '/state'), ('GET', '/remote'),
+    ('POST', '/remote/ack'), ('GET', '/health'),
+}
+# 家属管理用的接口：未来要求"家庭密钥 + 最低版本"
+ADMIN_ROUTES = {
+    ('GET', '/list'), ('GET', '/tail'), ('GET', '/export'), ('GET', '/state'),
+    ('POST', '/rename'), ('DELETE', '/device'), ('PUT', '/catalog'), ('PUT', '/remote'),
+    ('POST', '/family/addDevice'), ('GET', '/family/summary'),
+}
+MIN_ADMIN_CODE = int(os.environ.get('TS_MIN_ADMIN_CODE', '49'))
+
+_family_cache = {'mtime': 0.0, 'members': {}}
+
+
+def family_members():
+    """读 family.json → {deviceId: role}。文件改了会自动重读（按 mtime）。"""
+    try:
+        mtime = os.path.getmtime(FAMILY_FILE)
+    except OSError:
+        return {}
+    if mtime == _family_cache['mtime']:
+        return _family_cache['members']
+    doc = read_json_file(FAMILY_FILE, {})
+    members = {}
+    for it in (doc.get('devices') or []):
+        if isinstance(it, dict):
+            dev = safe_id(str(it.get('deviceId') or ''))
+            if dev:
+                members[dev] = str(it.get('role') or 'member')
+    _family_cache['mtime'] = mtime
+    _family_cache['members'] = members
+    return members
+
+
+def family_role(device_id):
+    return family_members().get(safe_id(device_id or ''), '')
+
+
+# 影子统计：被控按"设备+判定"计数，管理按条记录（量小）
+_dry = {'since': int(time.time() * 1000), 'control': {}, 'admin': [], 'last_flush': 0.0}
+_DRY_LOCK = __import__('threading').Lock()
+
+
+def dryrun_note(kind, device, verdict, reason, route='', extra=None):
+    """记录一次"如果开启会怎样"。**任何异常都吞掉**，绝不影响请求本身。"""
+    if FAMILY_MODE == 'off':
+        return
+    try:
+        with _DRY_LOCK:
+            if kind == 'control':
+                key = '%s|%s' % (safe_id(device or '?'), verdict)
+                cell = _dry['control'].setdefault(key, {'n': 0, 'last': 0, 'reason': reason})
+                cell['n'] += 1
+                cell['last'] = int(time.time() * 1000)
+                cell['reason'] = reason
+            else:
+                if len(_dry['admin']) < 300:
+                    _dry['admin'].append({
+                        'at': int(time.time() * 1000),
+                        'route': route,
+                        'device': safe_id(device or ''),
+                        'verdict': verdict,
+                        'reason': reason,
+                        'extra': extra or None,
+                    })
+            now = time.time()
+            if now - _dry['last_flush'] > 30:
+                _dry['last_flush'] = now
+                _flush_dryrun_locked()
+    except Exception as e:  # 影子实验不能影响主流程
+        print('dryrun error: %s' % e, flush=True)
+
+
+def _flush_dryrun_locked():
+    try:
+        os.makedirs(DRYRUN_DIR, exist_ok=True)
+        tmp = os.path.join(DRYRUN_DIR, 'summary.json.tmp')
+        payload = {
+            'mode': FAMILY_MODE,
+            'minAdminCode': MIN_ADMIN_CODE,
+            'since': _dry['since'],
+            'updatedAt': int(time.time() * 1000),
+            'control': _dry['control'],
+            'admin': _dry['admin'][-200:],
+        }
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(payload, f, ensure_ascii=False)
+        os.replace(tmp, os.path.join(DRYRUN_DIR, 'summary.json'))
+    except Exception as e:
+        print('dryrun flush error: %s' % e, flush=True)
+
+
 
 def safe_id(name: str) -> str:
     """设备 ID 只允许字母数字和 -_.，防止目录穿越。"""
@@ -272,6 +382,40 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return self.headers.get('X-TS-Token', '') == TOKEN
 
+
+    # ---------- 家庭影子判定（只记录，不拦截） ----------
+
+    def _family_gate(self, method, path):
+        """
+        影子模式：算出"如果开启家庭校验，这次请求会不会被拦"，只记账。
+        **返回值本阶段一律忽略**——enforce 阶段才会真正用。
+        任何异常都不能影响原请求。
+        """
+        try:
+            if FAMILY_MODE == 'off':
+                return
+            route = (method, path)
+            if route in CONTROL_ROUTES:
+                return          # 被控路径由各处理器自己按设备号记账
+            if route not in ADMIN_ROUTES:
+                return
+            device = self._device_arg() or ''
+            members = family_members()
+            fam_key = self.headers.get('X-TS-Family-Key', '') or ''
+            ver = self.headers.get('X-TS-Version', '') or ''
+            if not fam_key:
+                dryrun_note('admin', device, 'would_deny', 'no_family_key', route='%s %s' % route)
+            elif device and device not in members:
+                dryrun_note('admin', device, 'would_deny', 'device_not_in_family',
+                            route='%s %s' % route)
+            elif ver and ver.isdigit() and int(ver) < MIN_ADMIN_CODE:
+                dryrun_note('admin', device, 'would_deny', 'version_too_old',
+                            route='%s %s' % route, extra={'version': ver})
+            else:
+                dryrun_note('admin', device, 'would_allow', 'ok', route='%s %s' % route)
+        except Exception as e:
+            print('family gate error: %s' % e, flush=True)
+
     def _device_arg(self):
         qs = parse_qs(urlparse(self.path).query)
         return safe_id((qs.get('device') or [''])[0])
@@ -294,6 +438,10 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._authed():
             return self._json(401, {'ok': False, 'error': 'unauthorized'})
+        self._family_gate('POST', path)
+
+        if path == '/family/addDevice':
+            return self._family_add_device()
 
         if path == '/rename':
             payload = self._read_json()
@@ -317,6 +465,9 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(payload, dict):
                 return self._json(400, {'ok': False, 'error': 'bad json'})
             device = safe_id(payload.get('deviceId'))
+            dryrun_note('control', device,
+                        'would_allow' if family_role(device) else 'would_deny',
+                        'in_family' if family_role(device) else 'not_in_family', route='POST /state')
             st = payload.get('state')
             if not device or not isinstance(st, dict):
                 return self._json(400, {'ok': False, 'error': 'bad state'})
@@ -358,6 +509,9 @@ class Handler(BaseHTTPRequestHandler):
             device = safe_id(payload.get('deviceId'))
             if not device:
                 return self._json(400, {'ok': False, 'error': 'bad device'})
+            dryrun_note('control', device,
+                        'would_allow' if family_role(device) else 'would_deny',
+                        'in_family' if family_role(device) else 'not_in_family', route='POST /remote/ack')
             p2 = os.path.join(REMOTE_DIR, device + '.json')
             doc = read_json_file(p2, None)
             if not isinstance(doc, dict):
@@ -384,6 +538,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {'ok': False, 'error': 'bad json'})
 
         device = safe_id(payload.get('deviceId'))
+        dryrun_note('control', device,
+                    'would_allow' if family_role(device) else 'would_deny',
+                    'in_family' if family_role(device) else 'not_in_family', route='POST /report')
         entries = payload.get('entries') or []
         if not isinstance(entries, list):
             return self._json(400, {'ok': False, 'error': 'bad entries'})
@@ -499,6 +656,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._authed():
             return self._json(401, {'ok': False, 'error': 'unauthorized'})
+        self._family_gate('PUT', path)
         # ---- 家属下发远程指令 ----
         # 设备每 10 秒轮询一次 /remote，拿到 id 比上次大的就执行。
         # 只支持两种动作：resume（回到某书某回某秒）/ pause（先停下）。
@@ -597,6 +755,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._authed():
             return self._json(401, {'ok': False, 'error': 'unauthorized'})
+        self._family_gate('DELETE', path)
         if path != '/device':
             return self._json(404, {'ok': False, 'error': 'not found'})
         device = self._device_arg()
@@ -613,7 +772,10 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._authed():
             return self._json(401, {'ok': False, 'error': 'unauthorized'})
+        self._family_gate('GET', path)
 
+        if path == '/family/summary':
+            return self._family_summary()
         if path == '/list':
             return self._list()
         if path == '/catalog':
@@ -631,6 +793,9 @@ class Handler(BaseHTTPRequestHandler):
             device = self._device_arg()
             if not device:
                 return self._json(400, {'ok': False, 'error': 'bad device'})
+            dryrun_note('control', device,
+                        'would_allow' if family_role(device) else 'would_deny',
+                        'in_family' if family_role(device) else 'not_in_family', route='GET /remote')
             doc = read_json_file(os.path.join(REMOTE_DIR, device + '.json'), None)
             return self._json(200, {'ok': True, 'device': device,
                                     'command': doc if isinstance(doc, dict) else None})
@@ -641,6 +806,83 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/health':
             return self._json(200, {'ok': True, 'devices': len(os.listdir(DATA)) if os.path.isdir(DATA) else 0})
         return self._json(404, {'ok': False, 'error': 'not found'})
+
+    # ---------- 家庭（影子实验用的最小接口） ----------
+
+    def _family_summary(self):
+        members = family_members()
+        doc = read_json_file(FAMILY_FILE, {})
+        named = {}
+        for it in (doc.get('devices') or []):
+            if isinstance(it, dict):
+                named[safe_id(str(it.get('deviceId') or ''))] = label(it.get('name'), 40)
+
+        unclaimed = []
+        if os.path.isdir(DATA):
+            for dev in sorted(os.listdir(DATA)):
+                d = os.path.join(DATA, dev)
+                if not os.path.isdir(d) or dev in members:
+                    continue
+                meta = read_meta(dev)
+                unclaimed.append({
+                    'deviceId': dev,
+                    'model': label(meta.get('model'), 40),
+                    'versionName': label(meta.get('versionName'), 20),
+                    'lastSeen': meta.get('lastSeen') or 0,
+                })
+
+        with _DRY_LOCK:
+            _flush_dryrun_locked()
+        dry = read_json_file(os.path.join(DRYRUN_DIR, 'summary.json'), {})
+
+        return self._json(200, {
+            'ok': True,
+            'mode': FAMILY_MODE,
+            'minAdminCode': MIN_ADMIN_CODE,
+            'familyFile': {'path': FAMILY_FILE, 'exists': os.path.isfile(FAMILY_FILE)},
+            'members': [{'deviceId': k, 'role': v, 'name': named.get(k, '')}
+                        for k, v in sorted(members.items())],
+            'unclaimed': unclaimed,
+            'dryrun': {
+                'control': _dry['control'],
+                'admin': _dry['admin'][-50:],
+            },
+        })
+
+    def _family_add_device(self):
+        payload = self._read_json()
+        if not isinstance(payload, dict):
+            return self._json(400, {'ok': False, 'error': 'bad json'})
+        device = safe_id(payload.get('device'))
+        role = label(payload.get('role'), 10) or 'member'
+        name = label(payload.get('name'), 40)
+        if not device:
+            return self._json(400, {'ok': False, 'error': 'bad device'})
+        if role not in ('owner', 'admin', 'member'):
+            role = 'member'
+        doc = read_json_file(FAMILY_FILE, {})
+        doc.setdefault('familyId', 'f_default')
+        doc.setdefault('name', '家')
+        doc.setdefault('createdAt', int(time.time() * 1000))
+        arr = doc.setdefault('devices', [])
+        for it in arr:
+            if isinstance(it, dict) and safe_id(str(it.get('deviceId') or '')) == device:
+                it['role'] = role
+                if name:
+                    it['name'] = name
+                break
+        else:
+            arr.append({'deviceId': device, 'role': role, 'name': name,
+                        'addedAt': int(time.time() * 1000)})
+        try:
+            os.makedirs(os.path.dirname(FAMILY_FILE), exist_ok=True)
+            tmp = FAMILY_FILE + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(doc, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, FAMILY_FILE)
+        except Exception as e:
+            return self._json(500, {'ok': False, 'error': 'write failed: %s' % e})
+        return self._json(200, {'ok': True, 'device': device, 'role': role})
 
     def _list(self):
         devices = []
