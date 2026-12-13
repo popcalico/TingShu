@@ -113,7 +113,10 @@ def main():
              label='小写输入也能加入（不分大小写）')
         B = {'X-TS-Family': FID, 'X-TS-Family-Key': KEY, 'X-TS-Device': 'devB', 'X-TS-Version': '50'}
         call('POST', '/family/addDevice', {'device': 'devC', 'role': 'member', 'name': '姥姥'},
-             hdr=A, label='管理员代加设备')
+             hdr=A, expect=403, label='家庭成员加设备（应拒，防"捞别人手机"）')
+        call('POST', '/family/addDevice',
+             {'device': 'devC', 'role': 'member', 'name': '姥姥', 'familyId': FID},
+             hdr={'X-TS-Device': 'dev_super', 'X-TS-Version': '50'}, label='超管加设备（唯一入口）')
         # 三台设备各上报一条，/list 应只看到本家庭 3 台
         for d in ('devA', 'devB', 'devC', 'devZ'):
             call('POST', '/report', {'deviceId': d, 'entries': [{'t': 1, 'k': 'app.start', 'm': 'x'}]})
@@ -151,15 +154,9 @@ def main():
         call('POST', '/remote/ack', {'deviceId': 'devZ', 'id': 0, 'ok': True, 'message': 'x'},
              label='陌生人回执（永远允许）')
 
-        # --- 6.4 候选设备（未归属家庭）与命名 ---
-        call('POST', '/report', {'deviceId': 'devLoose',
-                                 'entries': [{'t': 1, 'k': 'app.start', 'm': 'x'}]},
-             label='一台没归属的设备先上报')
-        cand = call('GET', '/family/candidates', hdr=A, label='家庭管理员看候选设备')
-        assert cand and any(d['deviceId'] == 'devLoose' for d in cand['devices']), cand
-        # 陌生人（无家庭密钥）拿不到
-        call('GET', '/family/candidates', hdr={'X-TS-Device': 'devLoose'},
-             expect=403, label='陌生人看候选设备（应拒）')
+        # --- 6.4 候选设备接口已下线（会泄露"所有未归属设备"） ---
+        call('GET', '/family/candidates', hdr=A, expect=404,
+             label='候选设备接口已删（应 404）')
         # /list 的 name 字段：没有别名时回退到机型
         lst = call('GET', '/list', hdr=A, label='列表带统一显示名')
         assert all('name' in d for d in lst['devices']), lst['devices'][:1]

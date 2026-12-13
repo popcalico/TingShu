@@ -204,25 +204,6 @@ class Family extends ChangeNotifier {
     return false;
   }
 
-  /// 还没归属任何家庭的设备（家属"把家人加进来"时选）
-  Future<List<RemoteDevice>> candidates() async {
-    if (!LogReporter.hasToken) return const [];
-    try {
-      final res = await _dio.get<dynamic>(
-        '${LogReporter.base}/family/candidates',
-        options: Options(headers: headers()),
-      );
-      final body = res.data is Map ? (res.data as Map) : null;
-      if (res.statusCode == 200 && body != null && body['devices'] is List) {
-        return (body['devices'] as List)
-            .whereType<Map>()
-            .map((e) => RemoteDevice.fromJson(e.cast<String, dynamic>()))
-            .toList();
-      }
-    } catch (_) {}
-    return const [];
-  }
-
   Future<bool> addDevice(String deviceId, {String name = ''}) async {
     if (!canManage) {
       _lastError = '还没有家庭，或者这台手机没有管理权限';

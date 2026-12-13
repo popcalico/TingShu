@@ -1,8 +1,8 @@
 {
-  "versionCode": 54,
-  "versionName": "1.2.5",
+  "versionCode": 55,
+  "versionName": "1.2.6",
   "url": "https://ali.popcalico.top/tingshu/tingshu-beta.apk",
-  "size": 38766303,
-  "notes": "设备名统一（家庭别名>自报名>机型）；家庭页可从未归属设备里选；退出家庭幂等；管理员也能加设备",
+  "size": 38751911,
+  "notes": "去掉「把别的设备加进来」：会列出所有人的手机，等于绕过家庭隔离；加设备改为仅服务器侧",
   "force": false
 }

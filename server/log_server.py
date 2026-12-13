@@ -1172,8 +1172,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._family_summary()
         if path == '/family/me':
             return self._family_me()
-        if path == '/family/candidates':
-            return self._family_candidates()
         if path == '/list':
             return self._list()
         if path == '/catalog':
@@ -1361,9 +1359,15 @@ class Handler(BaseHTTPRequestHandler):
         if role not in ('admin', 'member'):
             role = 'member'
         name = label(payload.get('name'), 40)
+        # **只有超管**能往家庭里加设备（2026-12-13 收紧）。
+        #
+        # 原来家庭成员也能加，配合"列出所有未归属设备"，等于开了个后门：
+        # 任何人建个家庭，就能把别人的手机捞进来再操作它，家庭隔离形同虚设。
+        # 加成员统一由服务器侧完成（家属找运维加，或换手机时由运维改 family.json）。
+        if not c['super']:
+            return self._json(403, {'ok': False, 'error': 'super_only',
+                                    'message': '加设备需要在服务器侧完成'})
         fam = c['family'] if isinstance(c.get('family'), dict) else None
-        if fam is None and not c['super']:
-            return self._json(403, {'ok': False, 'error': 'admin_requires_family'})
         if fam is None:
             fid = safe_id(payload.get('familyId'))
             fam = families().get(fid)
@@ -1444,32 +1448,6 @@ class Handler(BaseHTTPRequestHandler):
         if not save_family(fam):
             return self._json(500, {'ok': False, 'error': 'write failed'})
         return self._json(200, {'ok': True, 'left': dev})
-
-    def _family_candidates(self):
-        """还没归属任何家庭的设备 —— 家属"把家人加进来"时从这里选。
-
-        只给身份信息（名字/机型/版本/最后活跃），**不含任何日志内容**。
-        没有家庭密钥的陌生人拿不到这个列表。
-        """
-        c = self._caller_cached()
-        if FAMILY_MODE == 'enforce' and not (c['super'] or c['family'] is not None):
-            return self._json(403, {'ok': False, 'error': 'admin_requires_family'})
-        members = family_members()
-        out = []
-        if os.path.isdir(DATA):
-            for dev in sorted(os.listdir(DATA)):
-                if not os.path.isdir(os.path.join(DATA, dev)) or dev in members:
-                    continue
-                meta = read_meta(dev)
-                out.append({
-                    'deviceId': dev,
-                    'name': device_label(dev),
-                    'model': label(meta.get('model'), 40),
-                    'versionName': label(meta.get('versionName'), 20),
-                    'lastSeen': meta.get('lastSeen') or 0,
-                })
-        out.sort(key=lambda x: x.get('lastSeen') or 0, reverse=True)
-        return self._json(200, {'ok': True, 'count': len(out), 'devices': out[:50]})
 
     def _family_summary(self):
         """诊断用：家庭、成员、未归属设备、影子统计。enforce 下要求家庭密钥或超管。"""
