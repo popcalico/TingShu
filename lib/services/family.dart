@@ -129,7 +129,9 @@ class Family extends ChangeNotifier {
         '${LogReporter.base}/family/create',
         data: jsonEncode({
           'deviceId': AppLog.instance.deviceId,
-          'deviceName': name.isEmpty ? '我' : name,
+          // 注意：这里传的是**本机设备名**（不是家庭名）。
+          // 之前把家庭名写进 deviceName，结果我的设备在家庭里叫「老王太太家」。
+          'deviceLabel': AppLog.instance.deviceName,
           'name': name.isEmpty ? '我的家' : name,
         }),
         options: Options(headers: headers()),
@@ -169,7 +171,7 @@ class Family extends ChangeNotifier {
         data: jsonEncode({
           'code': code.trim(),
           'deviceId': AppLog.instance.deviceId,
-          'deviceName': '我',
+          'deviceLabel': AppLog.instance.deviceName,   // 不再写死"我"
         }),
         options: Options(headers: headers()),
       );
@@ -200,6 +202,25 @@ class Family extends ChangeNotifier {
       notifyListeners();
     }
     return false;
+  }
+
+  /// 还没归属任何家庭的设备（家属"把家人加进来"时选）
+  Future<List<RemoteDevice>> candidates() async {
+    if (!LogReporter.hasToken) return const [];
+    try {
+      final res = await _dio.get<dynamic>(
+        '${LogReporter.base}/family/candidates',
+        options: Options(headers: headers()),
+      );
+      final body = res.data is Map ? (res.data as Map) : null;
+      if (res.statusCode == 200 && body != null && body['devices'] is List) {
+        return (body['devices'] as List)
+            .whereType<Map>()
+            .map((e) => RemoteDevice.fromJson(e.cast<String, dynamic>()))
+            .toList();
+      }
+    } catch (_) {}
+    return const [];
   }
 
   Future<bool> addDevice(String deviceId, {String name = ''}) async {
@@ -264,6 +285,20 @@ class Family extends ChangeNotifier {
         _hasFamily = false;
         _members = const [];
         await _save();
+        notifyListeners();
+        return true;
+      }
+      if (body != null && body['error'] == 'not_in_family') {
+        // 服务端说"你不在这家里"——本地也清掉，当成已退出
+        _familyId = '';
+        _key = '';
+        _role = '';
+        _code = '';
+        _name = '';
+        _hasFamily = false;
+        _members = const [];
+        await _save();
+        notifyListeners();
         return true;
       }
       _lastError = '退出失败（HTTP ${res.statusCode}）';

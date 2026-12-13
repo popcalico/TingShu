@@ -312,9 +312,7 @@ class _RemotePageState extends State<RemotePage> {
         child: Column(
           children: [
             TingBar(
-              title: _selected == null ? '远程恢复' : (_selected!.deviceName.isEmpty
-                  ? '远程恢复'
-                  : _selected!.deviceName),
+              title: _selected == null ? '远程恢复' : _selected!.label,
               actions: [
                 if (_selected != null)
                   TextButton(
@@ -396,7 +394,7 @@ class _RemotePageState extends State<RemotePage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        d.deviceName.isEmpty ? d.model : d.deviceName,
+                        d.label,
                         style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w700),
                       ),
                       const SizedBox(height: 4),

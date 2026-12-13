@@ -36,6 +36,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -98,6 +99,7 @@ ADMIN_ROUTES = {
 MIN_ADMIN_CODE = int(os.environ.get('TS_MIN_ADMIN_CODE', '49'))
 
 _family_cache = {'mtime': 0.0, 'members': {}}
+_members_cache = {'at': 0.0, 'data': None}
 
 # 家庭码输错锁定（1.2.3）：同一来源 10 次错码 → 锁 60 秒
 JOIN_MAX_FAILS = int(os.environ.get('TS_JOIN_MAX_FAILS', '10'))
@@ -224,7 +226,11 @@ def save_family(fam):
 
 
 def family_members():
-    """所有家庭的成员 → {deviceId: role}（v2：从 families/ 目录读）"""
+    """所有家庭的成员 → {deviceId: role}（1 秒缓存，避免每个请求都读一遍目录）"""
+    now = time.time()
+    cached = _members_cache['data']
+    if cached is not None and now - _members_cache['at'] < 1.0:
+        return cached
     members = {}
     for fam in families().values():
         for it in (fam.get('devices') or []):
@@ -232,6 +238,8 @@ def family_members():
                 dev = safe_id(str(it.get('deviceId') or ''))
                 if dev:
                     members[dev] = str(it.get('role') or 'member')
+    _members_cache['data'] = members
+    _members_cache['at'] = now
     return members
 
 
@@ -313,11 +321,27 @@ def day_path(device: str, ts_ms: int) -> str:
     return os.path.join(d, day + '.jsonl')
 
 
+_META_LOCK = threading.Lock()
+
+
 def write_meta(device: str, meta: dict):
+    """原子写 device.json。
+
+    原来是直接 open('w') 覆盖：/report 正在写、/list 同时在读时，
+    会读到半个 JSON → json.load 失败 → read_meta 返回 {} → 设备名/机型全空。
+    用户看到的就是"设备名字突然没了"。改成写临时文件再 os.replace。
+    """
     d = os.path.join(DATA, device)
-    os.makedirs(d, exist_ok=True)
-    with open(os.path.join(d, 'device.json'), 'w', encoding='utf-8') as f:
-        json.dump(meta, f, ensure_ascii=False)
+    try:
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, 'device.json')
+        tmp = path + '.tmp'
+        with _META_LOCK:
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(meta, f, ensure_ascii=False)
+            os.replace(tmp, path)
+    except Exception as e:
+        print('write_meta error: %s' % e, flush=True)
 
 
 def read_json_file(path: str, default):
@@ -367,6 +391,38 @@ def read_meta(device: str) -> dict:
             return json.load(f)
     except Exception:
         return {}
+
+
+def device_label(device_id: str) -> str:
+    """一台设备显示什么名字 —— 全站唯一口径。
+
+    以前三套名字各写各的：手机自报的 deviceName、家庭里的 name、机型 model，
+    于是同一台机器在日志页、远程页、家庭页叫三个名字，甚至出现
+    "我的设备叫《老王太太家》"（创建家庭时把家庭名写进了设备名）。
+
+    现在的优先级：
+      1. 家庭别名 —— 家属专门起的（"爷爷的手机"），但**不能等于家庭名**（那是污染）
+      2. 设备自报/改过的名字 deviceName —— 同样排除等于家庭名的情况
+      3. 机型 model
+      4. "未命名设备"
+    """
+    dev = safe_id(device_id or '')
+    if not dev:
+        return ''
+    meta = read_meta(dev)
+    fam, _role = family_by_device(dev)
+    fam_name = label((fam or {}).get('name'), 20)
+    if fam:
+        for it in (fam.get('devices') or []):
+            if isinstance(it, dict) and safe_id(str(it.get('deviceId') or '')) == dev:
+                alias = label(it.get('name'), 40)
+                if alias and alias != fam_name and alias not in ('我', '我的手机'):
+                    return alias
+                break
+    n = label(meta.get('deviceName'), 40)
+    if n and n != fam_name:
+        return n
+    return label(meta.get('model'), 40) or '未命名设备'
 
 
 def merge_device(old: str, new: str) -> int:
@@ -489,8 +545,21 @@ def disk_guard_ok():
     return False
 
 
-def prune_old():
-    """删掉超过 KEEP_DAYS 的文件；总大小超 MAX_DATA_MB 时再删最老的。"""
+_PRUNE_LAST = [0.0]
+_PRUNE_LOCK = threading.Lock()
+
+
+def prune_old(force=False):
+    """删掉超过 KEEP_DAYS 的文件；总大小超 MAX_DATA_MB 时再删最老的。
+
+    节流 5 分钟：这个函数会 os.walk 整个 data 目录并对每个文件算大小，
+    而它挂在 /report 上——9 台设备每台每 30 秒一次，不节流就是持续全盘扫。
+    """
+    now = time.time()
+    with _PRUNE_LOCK:
+        if not force and now - _PRUNE_LAST[0] < 300:
+            return
+        _PRUNE_LAST[0] = now
     cutoff = datetime.now() - timedelta(days=KEEP_DAYS)
     try:
         for device in os.listdir(DATA):
@@ -690,6 +759,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        # 必须每个请求重置：BaseHTTPRequestHandler 在 keep-alive 下复用同一实例，
+        # 不重置就会沿用**上一个请求**的身份。原来只在 _family_gate 里重置，
+        # 而 /report、GET /remote、GET /catalog 根本不走 gate → 身份串味。
+        self._cached_caller = None
         if not self._authed():
             return self._json(401, {'ok': False, 'error': 'unauthorized'})
         _deny = self._family_gate('POST', path)
@@ -804,7 +877,10 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(payload, dict):
             return self._json(400, {'ok': False, 'error': 'bad json'})
 
-        device = safe_id(payload.get('deviceId'))
+        raw_dev = str(payload.get('deviceId') or '').strip()
+        device = safe_id(raw_dev) if raw_dev else ''
+        if not device or device == 'unknown':
+            return self._json(400, {'ok': False, 'error': 'bad device'})
 
         # 磁盘/容量保护：宁可丢日志，也不能把服务器写满
         if not disk_guard_ok():
@@ -938,6 +1014,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         path = urlparse(self.path).path
+        # 必须每个请求重置：BaseHTTPRequestHandler 在 keep-alive 下复用同一实例，
+        # 不重置就会沿用**上一个请求**的身份。原来只在 _family_gate 里重置，
+        # 而 /report、GET /remote、GET /catalog 根本不走 gate → 身份串味。
+        self._cached_caller = None
         if not self._authed():
             return self._json(401, {'ok': False, 'error': 'unauthorized'})
         _deny = self._family_gate('PUT', path)
@@ -1055,6 +1135,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         path = urlparse(self.path).path
+        # 必须每个请求重置：BaseHTTPRequestHandler 在 keep-alive 下复用同一实例，
+        # 不重置就会沿用**上一个请求**的身份。原来只在 _family_gate 里重置，
+        # 而 /report、GET /remote、GET /catalog 根本不走 gate → 身份串味。
+        self._cached_caller = None
         if not self._authed():
             return self._json(401, {'ok': False, 'error': 'unauthorized'})
         _deny = self._family_gate('DELETE', path)
@@ -1074,6 +1158,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
+        # 必须每个请求重置：BaseHTTPRequestHandler 在 keep-alive 下复用同一实例，
+        # 不重置就会沿用**上一个请求**的身份。原来只在 _family_gate 里重置，
+        # 而 /report、GET /remote、GET /catalog 根本不走 gate → 身份串味。
+        self._cached_caller = None
         if not self._authed():
             return self._json(401, {'ok': False, 'error': 'unauthorized'})
         _deny = self._family_gate('GET', path)
@@ -1084,6 +1172,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._family_summary()
         if path == '/family/me':
             return self._family_me()
+        if path == '/family/candidates':
+            return self._family_candidates()
         if path == '/list':
             return self._list()
         if path == '/catalog':
@@ -1117,7 +1207,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/health':
             return self._json(200, {
                 'ok': True,
-                'devices': len(os.listdir(DATA)) if os.path.isdir(DATA) else 0,
+                'devices': len([d for d in os.listdir(DATA)
+                                if os.path.isdir(os.path.join(DATA, d))]) if os.path.isdir(DATA) else 0,
                 'dataMb': round(dir_size_bytes(DATA) / (1024 * 1024), 1),
                 'diskFreeMb': int(disk_free_mb(DATA)),
             })
@@ -1144,10 +1235,12 @@ class Handler(BaseHTTPRequestHandler):
             'code': norm_code(gen_family_code()),
             'key': gen_token(32),
             'createdAt': int(time.time() * 1000),
+            # 别名留空：显示时统一走 device_label（设备自己上报的名字 / 机型）。
+            # 1.2.4 起不再把"家庭名"或"我"写进来 —— 那正是名字混乱的来源。
             'devices': [{
                 'deviceId': device,
                 'role': 'owner',
-                'name': label(payload.get('deviceName'), 40) or '我',
+                'name': '',
                 'addedAt': int(time.time() * 1000),
             }],
         }
@@ -1155,6 +1248,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(500, {'ok': False, 'error': 'write failed'})
         meta = read_meta(device)
         meta['familyId'] = fam['familyId']
+        if not label(meta.get('deviceName'), 40):
+            # 只用它填 meta（设备自报名），**不当家庭别名**
+            given = label(payload.get('deviceLabel'), 40)
+            if given and given != label(fam.get('name'), 20):
+                meta['deviceName'] = given
         write_meta(device, meta)
         print('family created: %s by %s' % (fam['familyId'], device), flush=True)
         return self._json(200, {'ok': True, 'familyId': fam['familyId'],
@@ -1201,7 +1299,7 @@ class Handler(BaseHTTPRequestHandler):
                 break
         else:
             arr.append({'deviceId': device, 'role': 'admin',
-                        'name': label(payload.get('deviceName'), 40) or '',
+                        'name': '',          # 别名留空，显示走 device_label
                         'addedAt': int(time.time() * 1000)})
         if not save_family(fam):
             return self._json(500, {'ok': False, 'error': 'write failed'})
@@ -1209,6 +1307,10 @@ class Handler(BaseHTTPRequestHandler):
             _join_fail.pop(ip, None)      # 输对了，清掉失败计数
         meta = read_meta(device)
         meta['familyId'] = fam['familyId']
+        if not label(meta.get('deviceName'), 40):
+            given = label(payload.get('deviceLabel'), 40)
+            if given:
+                meta['deviceName'] = given
         write_meta(device, meta)
         return self._json(200, {'ok': True, 'familyId': fam['familyId'],
                                 'name': fam.get('name'), 'key': fam.get('key'),
@@ -1228,10 +1330,12 @@ class Handler(BaseHTTPRequestHandler):
             for it in (fam.get('devices') or []):
                 if not isinstance(it, dict):
                     continue
+                dev_id = safe_id(str(it.get('deviceId') or ''))
                 members.append({
-                    'deviceId': safe_id(str(it.get('deviceId') or '')),
+                    'deviceId': dev_id,
                     'role': str(it.get('role') or 'member'),
-                    'name': label(it.get('name'), 40),
+                    'name': device_label(dev_id),
+                    'alias': label(it.get('name'), 40),
                     'addedAt': it.get('addedAt') or 0,
                 })
             out.update({
@@ -1322,7 +1426,10 @@ class Handler(BaseHTTPRequestHandler):
         c = self._caller_cached()
         fam = c['family'] if isinstance(c.get('family'), dict) else None
         if fam is None:
-            return self._json(400, {'ok': False, 'error': 'not_in_family'})
+            # 幂等：本来就不在家庭里，也回 200。
+            # 原来是 400，客户端重试一次就弹"退出失败（HTTP 400）"，
+            # 用户以为没退成功，其实第一次就已经退掉了。
+            return self._json(200, {'ok': True, 'left': c['device'], 'already': True})
         dev = c['device']
         if not dev:
             return self._json(400, {'ok': False, 'error': 'bad device'})
@@ -1337,6 +1444,32 @@ class Handler(BaseHTTPRequestHandler):
         if not save_family(fam):
             return self._json(500, {'ok': False, 'error': 'write failed'})
         return self._json(200, {'ok': True, 'left': dev})
+
+    def _family_candidates(self):
+        """还没归属任何家庭的设备 —— 家属"把家人加进来"时从这里选。
+
+        只给身份信息（名字/机型/版本/最后活跃），**不含任何日志内容**。
+        没有家庭密钥的陌生人拿不到这个列表。
+        """
+        c = self._caller_cached()
+        if FAMILY_MODE == 'enforce' and not (c['super'] or c['family'] is not None):
+            return self._json(403, {'ok': False, 'error': 'admin_requires_family'})
+        members = family_members()
+        out = []
+        if os.path.isdir(DATA):
+            for dev in sorted(os.listdir(DATA)):
+                if not os.path.isdir(os.path.join(DATA, dev)) or dev in members:
+                    continue
+                meta = read_meta(dev)
+                out.append({
+                    'deviceId': dev,
+                    'name': device_label(dev),
+                    'model': label(meta.get('model'), 40),
+                    'versionName': label(meta.get('versionName'), 20),
+                    'lastSeen': meta.get('lastSeen') or 0,
+                })
+        out.sort(key=lambda x: x.get('lastSeen') or 0, reverse=True)
+        return self._json(200, {'ok': True, 'count': len(out), 'devices': out[:50]})
 
     def _family_summary(self):
         """诊断用：家庭、成员、未归属设备、影子统计。enforce 下要求家庭密钥或超管。"""
@@ -1416,6 +1549,9 @@ class Handler(BaseHTTPRequestHandler):
                         pass
                 devices.append({
                     'deviceId': device,
+                    # name 是**唯一**显示名（家庭别名 > 自报名 > 机型），
+                    # 客户端直接用这个，不要再自己拼 deviceName/model
+                    'name': device_label(device),
                     'deviceName': meta.get('deviceName') or '',
                     'model': meta.get('model') or '',
                     'manufacturer': meta.get('manufacturer') or '',

@@ -357,9 +357,7 @@ class _LogPageState extends State<LogPage> {
           builder: (_) => LogDetailPage(
             entry: e,
             device: device,
-            deviceLabel: device == null ? null : (device.deviceName.isNotEmpty
-                ? device.deviceName
-                : device.model),
+            deviceLabel: device?.label,
           ),
         ),
       ),
@@ -529,7 +527,7 @@ class _LogPageState extends State<LogPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        d.deviceName.isNotEmpty ? d.deviceName : d.model,
+                        d.label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -651,7 +649,7 @@ class _LogPageState extends State<LogPage> {
       builder: (ctx) => AlertDialog(
         title: const Text('删掉这台设备的日志？', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
         content: Text(
-          '「${d.deviceName.isNotEmpty ? d.deviceName : d.model}」的 ${d.count} 条日志会被删除，'
+          '「${d.label}」的 ${d.count} 条日志会被删除，'
           '没法恢复。\n\n'
           '适合清掉重装、测试留下的多余设备。手机还在用的设备删了也没关系，'
           '下次上报会重新建。',

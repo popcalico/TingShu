@@ -151,6 +151,19 @@ def main():
         call('POST', '/remote/ack', {'deviceId': 'devZ', 'id': 0, 'ok': True, 'message': 'x'},
              label='陌生人回执（永远允许）')
 
+        # --- 6.4 候选设备（未归属家庭）与命名 ---
+        call('POST', '/report', {'deviceId': 'devLoose',
+                                 'entries': [{'t': 1, 'k': 'app.start', 'm': 'x'}]},
+             label='一台没归属的设备先上报')
+        cand = call('GET', '/family/candidates', hdr=A, label='家庭管理员看候选设备')
+        assert cand and any(d['deviceId'] == 'devLoose' for d in cand['devices']), cand
+        # 陌生人（无家庭密钥）拿不到
+        call('GET', '/family/candidates', hdr={'X-TS-Device': 'devLoose'},
+             expect=403, label='陌生人看候选设备（应拒）')
+        # /list 的 name 字段：没有别名时回退到机型
+        lst = call('GET', '/list', hdr=A, label='列表带统一显示名')
+        assert all('name' in d for d in lst['devices']), lst['devices'][:1]
+
         # --- 6.5 名录按家庭私有 ---
         call('GET', '/catalog', hdr=A, label='家庭默认名录')
         put = call('PUT', '/catalog', {'items': [{'title': '自家名录唯一一条', 'author': 'x'}]},

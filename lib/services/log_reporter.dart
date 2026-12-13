@@ -13,6 +13,7 @@ import 'network_guard.dart';
 class RemoteDevice {
   RemoteDevice({
     required this.deviceId,
+    this.name = '',
     required this.deviceName,
     required this.model,
     required this.versionName,
@@ -23,6 +24,10 @@ class RemoteDevice {
   });
 
   final String deviceId;
+
+  /// 服务端算好的**唯一**显示名（家庭别名 > 设备自报 > 机型）。
+  /// 客户端不要自己拼 deviceName/model 了，那正是"同一台机器三个名字"的来源。
+  final String name;
   final String deviceName;
   final String model;
   final String versionName;
@@ -33,8 +38,17 @@ class RemoteDevice {
   /// 该设备最近一次上报带来的体检信息（版本/存储/缓存清单）
   final Map<String, dynamic>? stats;
 
+  /// 显示用：服务端 name → 自报 deviceName → 机型 → 未命名
+  String get label {
+    if (name.isNotEmpty) return name;
+    if (deviceName.isNotEmpty) return deviceName;
+    if (model.isNotEmpty) return model;
+    return '未命名设备';
+  }
+
   static RemoteDevice fromJson(Map<String, dynamic> m) => RemoteDevice(
         deviceId: '${m['deviceId'] ?? ''}',
+        name: '${m['name'] ?? ''}',
         deviceName: '${m['deviceName'] ?? ''}',
         model: '${m['model'] ?? ''}',
         versionName: '${m['versionName'] ?? ''}',

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../core/theme/ting_theme.dart';
 import '../services/app_log.dart';
 import '../services/family.dart';
+import '../services/log_reporter.dart';
 import '../widgets/common.dart';
 
 /// 家庭：远程恢复、推送、看日志的**前提**。
@@ -116,53 +117,129 @@ class _FamilyPageState extends State<FamilyPage> {
     }
   }
 
+  /// 加设备：先从"还没归属家庭"的列表里选（家属根本看不到设备号，
+  /// 手输等于不可用），选不到再手输。
   Future<void> _addDevice() async {
-    final idCtrl = TextEditingController();
-    final nameCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('把一台设备加进家庭', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              '填那台手机的设备号，加进来后就能远程恢复/推送它。',
-              style: TextStyle(fontSize: 15, height: 1.5, color: TingColors.muted),
+    final list = await Family.instance.candidates();
+    if (!mounted) return;
+
+    Object? picked;   // RemoteDevice 选中的设备；String 手输的设备号
+    if (list.isEmpty) {
+      picked = await _askDeviceId();
+    } else {
+      picked = await showDialog<Object?>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('加哪一台？', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+          content: SizedBox(
+            width: double.maxFinite,
+            height: 340,
+            child: ListView.separated(
+              itemCount: list.length,
+              separatorBuilder: (_, __) => const Divider(height: 1),
+              itemBuilder: (_, i) {
+                final d = list[i];
+                return ListTile(
+                  title: Text(d.label, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w600)),
+                  subtitle: Text(
+                    [d.model, if (d.versionName.isNotEmpty) 'v${d.versionName}']
+                        .where((e) => e.isNotEmpty)
+                        .join(' · '),
+                    style: const TextStyle(fontSize: 14),
+                  ),
+                  onTap: () => Navigator.pop(ctx, d),
+                );
+              },
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: idCtrl,
-              autocorrect: false,
-              style: const TextStyle(fontSize: 18),
-              decoration: const InputDecoration(labelText: '设备号', border: OutlineInputBorder()),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: nameCtrl,
-              style: const TextStyle(fontSize: 18),
-              decoration: const InputDecoration(labelText: '备注名（如：姥姥）', border: OutlineInputBorder()),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+            TextButton(
+              onPressed: () async {
+                final id = await _askDeviceId();
+                if (ctx.mounted) Navigator.pop(ctx, id);
+              },
+              child: const Text('手动输入设备号'),
             ),
           ],
         ),
+      );
+    }
+    if (picked == null || !mounted) return;
+
+    String deviceId;
+    String suggestName;
+    if (picked is RemoteDevice) {
+      deviceId = picked.deviceId;
+      suggestName = picked.label;
+    } else {
+      deviceId = '$picked'.trim();
+      suggestName = '';
+    }
+    if (deviceId.isEmpty) return;
+
+    final name = await _askAlias(suggestName);
+    if (name == null || !mounted) return;
+    final done = await Family.instance.addDevice(deviceId, name: name);
+    if (!mounted) return;
+    showTip(context, done ? '已加入家庭' : (Family.instance.lastError.isEmpty ? '添加失败' : Family.instance.lastError));
+  }
+
+  Future<String?> _askDeviceId() async {
+    final ctrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('填设备号', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+        content: TextField(
+          controller: ctrl,
+          autocorrect: false,
+          style: const TextStyle(fontSize: 18),
+          decoration: const InputDecoration(
+            hintText: '在那台手机的 设置 → 设备日志 里能看到',
+            border: OutlineInputBorder(),
+          ),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('加入', style: TextStyle(fontWeight: FontWeight.w700)),
-          ),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('下一步')),
         ],
       ),
     );
-    final dev = idCtrl.text.trim();
-    final name = nameCtrl.text.trim();
-    idCtrl.dispose();
-    nameCtrl.dispose();
-    if (ok != true || dev.isEmpty || !mounted) return;
-    final done = await Family.instance.addDevice(dev, name: name);
-    if (!mounted) return;
-    showTip(context, done ? '已加入家庭' : (Family.instance.lastError.isEmpty ? '添加失败' : Family.instance.lastError));
+    final v = ctrl.text.trim();
+    ctrl.dispose();
+    if (ok != true || v.isEmpty) return null;
+    return v;
+  }
+
+  /// 备注名可留空 —— 留空就用设备自己的名字（机型/家属改过的名）
+  Future<String?> _askAlias(String suggest) async {
+    final ctrl = TextEditingController(text: suggest);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('叫它什么？', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: const TextStyle(fontSize: 20),
+          decoration: const InputDecoration(
+            labelText: '备注名（可留空）',
+            hintText: '如：姥姥',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('加入')),
+        ],
+      ),
+    );
+    final v = ctrl.text.trim();
+    ctrl.dispose();
+    if (ok != true) return null;
+    // 备注名和它自己的名字一样就没必要存别名
+    return v == suggest ? '' : v;
   }
 
   Future<void> _remove(FamilyMember m) async {
@@ -280,6 +357,9 @@ class _FamilyPageState extends State<FamilyPage> {
 
   Widget _joined(Family f) {
     final owner = f.role == 'owner' || f.isSuper;
+    // 加设备：服务端对 owner/admin 都放行，客户端之前只给 owner 显示按钮，
+    // 结果用家庭码加入的家属（admin）看不到入口。
+    final canAdd = owner || f.role == 'admin';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -379,7 +459,7 @@ class _FamilyPageState extends State<FamilyPage> {
             ),
           ),
         const SizedBox(height: 12),
-        if (owner)
+        if (canAdd)
           SizedBox(
             width: double.infinity,
             child: OutlinedButton.icon(
