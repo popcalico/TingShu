@@ -14,7 +14,7 @@
 | 项 | 值 |
 |---|---|
 | 标准线 stable | **1.1.41（versionCode 45）**（2026-11-30 转正） |
-| 测试线 beta | **1.2.2（versionCode 51）** |
+| 测试线 beta | **1.2.3（versionCode 52）** |
 | 包名 / 签名 | `cn.tingshu.app` / `CN=TingShu`（`android/app/tingshu-release.jks`） |
 | 仓库 | https://github.com/popcalico/TingShu （public） |
 | 工程根 | `E:\pingshu\src`（git 仓库）；`E:\pingshu\安装包` 归档；`E:\pingshu\签名备份` |
@@ -97,6 +97,7 @@ TS_HOST=... TS_PWD=... python tools/deploy_server.py --stable   # 单独推标�
 | 49 | 1.2.0 | 12-13 | beta | **大改**：夸克/NAS 下线（只留网络评书）；新增家庭（8 位码，家庭内才能看日志/远程）；删「更新地址」；超管设备白名单 |
 | 50 | 1.2.1 | 12-13 | beta | 家庭码改「数字+字母、不分大小写」；缓存占用/当前版本/设备日志移到设置首页 |
 | 51 | 1.2.2 | 12-13 | beta | 说明文字全部压到两行内并去掉网盘字样；缓存上限可设（5/10/20/30/50G）；推荐名录按家庭私有 |
+| 52 | 1.2.3 | 12-13 | beta | **越权修复**：body 里的设备号（远程恢复/改名）此前绕过家庭校验；存储三道保护；家庭码输错 10 次锁 60 秒；**服务端已切 enforce** |
 
 > 标记"内部迭代"的版本：当时为了联调连续 bump 了几次 build 号，没有面向用户的发布说明。
 > 代码层面的改动已合并进后续正式版本的描述里。
@@ -777,6 +778,44 @@ NDK 28.2 需手动装 · 依赖走国内镜像（`env.sh` 里 `PUB_HOSTED_URL` /
 - 客户端：加入家庭后先问服务器要家庭名录；**一旦改过（本地编辑或推送成功）标记 `custom`，
   之后不再从服务器默认名录同步**
 - 测试：31 条用例（新增 4 条名录隔离：家庭默认→写入→读回→别的家庭看不到），全绿
+
+### 1.2.3（52）· 12-13 · 越权修复 + 存储保护 + 码锁定
+
+**1. 越权（严重，用户实测发现）**
+
+- 现象：加入家庭后，仍能对"家庭外"的手机下发恢复、改设备名
+- 根因两条：
+  1. 服务端当时是 `dryrun`（只记录不拦截）—— 灰度没关，天然不挡
+  2. **真 bug**：`PUT /remote`、`POST /rename` 的设备号在**请求体**里，
+     而 `_family_gate` 只读 URL 的 `?device=`，于是"没指定设备"→ 放行
+- 修法：三处补作用域校验
+  - `PUT /remote`：解析出 device 后 `_allows_device()`，不在本家庭 → 403
+  - `POST /rename`：同上
+  - `POST /family/addDevice`：设备已在别的家庭 → 409（防"抢设备"）
+- 验证（线上强测，非超管临时家庭）：本家庭 tail/remote 200；姥姥的 tail/state/remote/delete 全 403
+- **服务端已切 `TS_FAMILY_MODE=enforce`**（systemd drop-in）
+
+**2. 存储保护（服务器只有 40G）**
+
+实测：`data/` 总共 **0.3 MB**（1096 条，约 245 B/条），每天新增 **2–30 KB**；
+30 天保留约 0.5–1 MB，即使 100 台设备也就 6–10 MB/月。真正占地的是 docker（486M）与 journald（115M）。
+
+三道闸：
+
+| 闸 | 默认 | 行为 |
+|---|---|---|
+| `TS_MAX_DATA_MB` | 100 | data 目录超限 → 按日期删最老的 |
+| `TS_MAX_DEVICE_DAY_MB` | 5 | 单设备单日文件超限 → 丢弃新条目（返回 200+dropped，防重试风暴） |
+| `TS_DISK_MIN_MB` | 300 | 磁盘剩余低于 300MB → `/report` 返回 507，暂停接收 |
+
+另外：journald 已限 200M（`/etc/systemd/journald.conf.d/99-size.conf`）；
+nginx 日志本就 daily × 14 + 压缩；`tingshu-update` 容器日志 5m×2（早已配置）。
+`/health` 现在返回 `dataMb` 与 `diskFreeMb`，便于监控。
+
+**3. 家庭码输错锁定**
+
+- 同一来源 10 次错码 → 锁 **60 秒**，返回 `429 {error: too_many_attempts, retryAfterSec}`
+- 输对一次即清零；客户端显示"家庭码输错太多次，N 秒后再试"
 
 ---
 

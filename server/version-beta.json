@@ -1,8 +1,8 @@
 {
-  "versionCode": 51,
-  "versionName": "1.2.2",
+  "versionCode": 52,
+  "versionName": "1.2.3",
   "url": "https://ali.popcalico.top/tingshu/tingshu-beta.apk",
-  "size": 38759553,
-  "notes": "文案缩到两行并去网盘字样；缓存上限可设；推荐名录按家庭私有",
+  "size": 38760350,
+  "notes": "存储保护（总量/单日/磁盘水位）+ 家庭码输错10次锁60秒",
   "force": false
 }

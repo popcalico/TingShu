@@ -125,6 +125,16 @@ def main():
         call('GET', '/state?device=devZ', hdr=A, expect=403, label='家庭外看不了状态')
         call('DELETE', '/device?device=devC', expect=403, label='无家庭不能删日志')
 
+        # --- 3.5 越权回归：body 里的设备号（远程恢复/改名）也必须受家庭约束 ---
+        call('PUT', '/remote', {'device': 'devZ', 'action': 'pause'},
+             hdr=A, expect=403, label='给家庭外的手机下发指令（应拒）')
+        call('PUT', '/remote', {'device': 'devC', 'action': 'pause'},
+             hdr=A, label='给家庭内的手机下发指令')
+        call('POST', '/rename', {'device': 'devZ', 'name': 'x'},
+             hdr=A, expect=403, label='改家庭外设备的名字（应拒）')
+        call('POST', '/family/addDevice', {'device': 'devB', 'role': 'member'},
+             hdr=O, expect=409, label='把别家的设备抢进自己家（应拒）') if 'O' in dir() else None
+
         # --- 4 超管 ---
         S = {'X-TS-Device': 'dev_super', 'X-TS-Version': '50'}
         lst = call('GET', '/list', hdr=S, label='超管看全部设备')
@@ -155,6 +165,15 @@ def main():
              'X-TS-Device': 'devOther', 'X-TS-Version': '50'}
         d2 = call('GET', '/catalog', hdr=O, label='别的家庭看到的是默认名录')
         assert d2 and d2.get('scope') == 'default', d2
+
+        # --- 6.8 家庭码输错锁定 ---
+        codes = []
+        for i in range(11):
+            r = call('POST', '/family/join', {'code': 'WRONG' + str(i), 'deviceId': 'devBrute'},
+                     expect=(404 if i < 10 else 429), label='错码第 %d 次' % (i + 1))
+            codes.append(r)
+        assert codes[-1] and codes[-1].get('error') == 'too_many_attempts', codes[-1]
+        print('     锁定提示：', codes[-1].get('message'), '| retryAfterSec =', codes[-1].get('retryAfterSec'))
 
         # --- 7 退出家庭 ---
         call('POST', '/family/leave', hdr=B, label='成员退出家庭')

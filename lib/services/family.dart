@@ -185,9 +185,14 @@ class Family extends ChangeNotifier {
         await refresh();
         return true;
       }
-      _lastError = body != null && body['error'] == 'code_not_found'
-          ? '家庭码不对，再和家里人对一下'
-          : '加入失败（HTTP ${res.statusCode}）';
+      if (body != null && body['error'] == 'too_many_attempts') {
+        final left = (body['retryAfterSec'] as num?)?.toInt() ?? 60;
+        _lastError = '家庭码输错太多次，$left 秒后再试';
+      } else if (body != null && body['error'] == 'code_not_found') {
+        _lastError = '家庭码不对，再和家里人对一下';
+      } else {
+        _lastError = '加入失败（HTTP ${res.statusCode}）';
+      }
     } catch (e) {
       _lastError = '$e'.replaceFirst('Exception: ', '');
     } finally {

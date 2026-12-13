@@ -45,6 +45,12 @@ TOKEN = os.environ.get('TS_LOG_TOKEN', '')
 DATA = os.environ.get('TS_LOG_DIR', '/opt/tingshu-log/data')
 PORT = int(os.environ.get('TS_LOG_PORT', '8790'))
 KEEP_DAYS = int(os.environ.get('TS_LOG_KEEP_DAYS', '30'))
+
+# 存储保护（1.2.3）：服务器只有 40G，日志虽小，但要防"某台设备刷屏"或磁盘被别人占满
+MAX_DATA_MB = int(os.environ.get('TS_MAX_DATA_MB', '100'))       # data 目录总上限
+MAX_DEVICE_DAY_MB = int(os.environ.get('TS_MAX_DEVICE_DAY_MB', '5'))  # 单设备单日文件上限
+DISK_MIN_MB = int(os.environ.get('TS_DISK_MIN_MB', '300'))       # 磁盘剩余低于这个值就停止写入
+_disk_warn_at = [0.0]
 MAX_BODY = 8 * 1024 * 1024
 
 # 名录写到这里；同时镜像一份到 nginx 的静态目录，
@@ -92,6 +98,12 @@ ADMIN_ROUTES = {
 MIN_ADMIN_CODE = int(os.environ.get('TS_MIN_ADMIN_CODE', '49'))
 
 _family_cache = {'mtime': 0.0, 'members': {}}
+
+# 家庭码输错锁定（1.2.3）：同一来源 10 次错码 → 锁 60 秒
+JOIN_MAX_FAILS = int(os.environ.get('TS_JOIN_MAX_FAILS', '10'))
+JOIN_LOCK_SEC = int(os.environ.get('TS_JOIN_LOCK_SEC', '60'))
+_join_fail = {}          # ip → {'n': 次数, 'until': 解锁时间戳}
+_JOIN_LOCK = __import__('threading').Lock()
 
 
 # ---------------------------------------------------------------------------
@@ -443,8 +455,42 @@ def iter_entries(device: str):
             continue
 
 
+def dir_size_bytes(path):
+    total = 0
+    try:
+        for root, _dirs, files in os.walk(path):
+            for f in files:
+                try:
+                    total += os.path.getsize(os.path.join(root, f))
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return total
+
+
+def disk_free_mb(path='/'):
+    try:
+        st = os.statvfs(path)
+        return (st.f_bavail * st.f_frsize) / (1024 * 1024)
+    except Exception:
+        return 999999
+
+
+def disk_guard_ok():
+    """磁盘还剩多少？低于下限就拒绝写入，并每分钟在服务日志里喊一次。"""
+    free = disk_free_mb(DATA)
+    if free >= DISK_MIN_MB:
+        return True
+    now = time.time()
+    if now - _disk_warn_at[0] > 60:
+        _disk_warn_at[0] = now
+        print('!! 磁盘剩余 %.0f MB，低于 %d MB 下限，暂停接收日志' % (free, DISK_MIN_MB), flush=True)
+    return False
+
+
 def prune_old():
-    """删掉超过 KEEP_DAYS 的文件，避免无限增长。"""
+    """删掉超过 KEEP_DAYS 的文件；总大小超 MAX_DATA_MB 时再删最老的。"""
     cutoff = datetime.now() - timedelta(days=KEEP_DAYS)
     try:
         for device in os.listdir(DATA):
@@ -669,6 +715,9 @@ class Handler(BaseHTTPRequestHandler):
             name = label(payload.get('name'), 40)
             if not device:
                 return self._json(400, {'ok': False, 'error': 'bad device'})
+            if not self._allows_device(device):
+                return self._json(403, {'ok': False, 'error': 'device_not_in_family',
+                                        'message': '这台设备不在你的家庭里'})
             meta = read_meta(device)
             meta['deviceId'] = device
             meta['deviceName'] = name
@@ -756,6 +805,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {'ok': False, 'error': 'bad json'})
 
         device = safe_id(payload.get('deviceId'))
+
+        # 磁盘/容量保护：宁可丢日志，也不能把服务器写满
+        if not disk_guard_ok():
+            return self._json(507, {'ok': False, 'error': 'disk_full',
+                                    'message': '服务器空间不足，暂停接收日志'})
         dryrun_note('control', device,
                     'would_allow' if family_role(device) else 'would_deny',
                     'in_family' if family_role(device) else 'not_in_family', route='POST /report')
@@ -771,6 +825,18 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(legacy, list):
             for old in legacy[:10]:
                 merged += merge_device(safe_id(old), device)
+
+        # 单设备单日超过上限就丢新条目：返回 200（带 dropped），
+        # 让客户端别再重试，免得越写越满。
+        day_path = os.path.join(DATA, device, datetime.now().strftime('%Y-%m-%d') + '.jsonl')
+        try:
+            if os.path.exists(day_path) and \
+                    os.path.getsize(day_path) > MAX_DEVICE_DAY_MB * 1024 * 1024:
+                return self._json(200, {'ok': True, 'saved': 0, 'merged': 0,
+                                        'dropped': len(entries),
+                                        'note': 'device_day_limit_reached'})
+        except OSError:
+            pass
 
         meta = {
             'deviceId': device,
@@ -887,6 +953,11 @@ class Handler(BaseHTTPRequestHandler):
             device = safe_id(payload.get('device'))
             if not device:
                 return self._json(400, {'ok': False, 'error': 'bad device'})
+            # 关键：设备号在请求体里，_family_gate 只看 URL 参数抓不到，
+            # 这里必须再按家庭作用域判一次，否则家庭成员能操控任意手机。
+            if not self._allows_device(device):
+                return self._json(403, {'ok': False, 'error': 'device_not_in_family',
+                                        'message': '这台设备不在你的家庭里'})
             action = label(payload.get('action'), 12) or 'resume'
             if action not in ('resume', 'pause'):
                 return self._json(400, {'ok': False, 'error': 'bad action'})
@@ -1044,7 +1115,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/export':
             return self._export()
         if path == '/health':
-            return self._json(200, {'ok': True, 'devices': len(os.listdir(DATA)) if os.path.isdir(DATA) else 0})
+            return self._json(200, {
+                'ok': True,
+                'devices': len(os.listdir(DATA)) if os.path.isdir(DATA) else 0,
+                'dataMb': round(dir_size_bytes(DATA) / (1024 * 1024), 1),
+                'diskFreeMb': int(disk_free_mb(DATA)),
+            })
         return self._json(404, {'ok': False, 'error': 'not found'})
 
     # ---------- 家庭（v2） ----------
@@ -1086,6 +1162,16 @@ class Handler(BaseHTTPRequestHandler):
                                 'key': fam['key'], 'role': 'owner'})
 
     def _family_join(self):
+        ip = self.address_string()
+        now = time.time()
+        with _JOIN_LOCK:
+            cell = _join_fail.get(ip) or {'n': 0, 'until': 0.0}
+            if cell['until'] > now:
+                left = int(cell['until'] - now) + 1
+                return self._json(429, {'ok': False, 'error': 'too_many_attempts',
+                                        'retryAfterSec': left,
+                                        'message': '家庭码输错太多次，%d 秒后再试' % left})
+            _join_fail[ip] = cell
         payload = self._read_json()
         if not isinstance(payload, dict):
             return self._json(400, {'ok': False, 'error': 'bad json'})
@@ -1095,9 +1181,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {'ok': False, 'error': 'bad code or device'})
         fam = family_by_code(code)
         if not fam:
-            # 失败也记账，便于发现有人拿码试
-            AppLog = None
-            print('join failed: bad code from %s (%s)' % (device, self.address_string()), flush=True)
+            # 错一次记一次；累计 10 次锁 60 秒，挡住暴力试码
+            with _JOIN_LOCK:
+                cell = _join_fail.get(ip) or {'n': 0, 'until': 0.0}
+                cell['n'] += 1
+                if cell['n'] >= JOIN_MAX_FAILS:
+                    cell['n'] = 0
+                    cell['until'] = now + JOIN_LOCK_SEC
+                    print('join locked: %s 错码 %d 次，锁 %d 秒' % (ip, JOIN_MAX_FAILS, JOIN_LOCK_SEC), flush=True)
+                _join_fail[ip] = cell
+            print('join failed: bad code from %s (%s)' % (device, ip), flush=True)
             return self._json(404, {'ok': False, 'error': 'code_not_found'})
         other, _ = family_by_device(device)
         if other and other.get('familyId') != fam.get('familyId'):
@@ -1112,6 +1205,8 @@ class Handler(BaseHTTPRequestHandler):
                         'addedAt': int(time.time() * 1000)})
         if not save_family(fam):
             return self._json(500, {'ok': False, 'error': 'write failed'})
+        with _JOIN_LOCK:
+            _join_fail.pop(ip, None)      # 输对了，清掉失败计数
         meta = read_meta(device)
         meta['familyId'] = fam['familyId']
         write_meta(device, meta)
@@ -1170,6 +1265,11 @@ class Handler(BaseHTTPRequestHandler):
             fam = families().get(fid)
             if fam is None:
                 return self._json(404, {'ok': False, 'error': 'family_not_found'})
+        # 这台设备如果已经在别的家庭里，不能被这边"抢走"
+        other, _role = family_by_device(device)
+        if other is not None and other.get('familyId') != fam.get('familyId') and not c['super']:
+            return self._json(409, {'ok': False, 'error': 'device_in_other_family',
+                                    'message': '这台设备已经在别的家庭里'})
         arr = fam.setdefault('devices', [])
         for it in arr:
             if isinstance(it, dict) and safe_id(str(it.get('deviceId') or '')) == device:
@@ -1410,6 +1510,30 @@ class Handler(BaseHTTPRequestHandler):
             lines.append('%s  %s  %s%s' % (t, lv, msg, extra))
         return self._text(200, '\n'.join(lines))
 
+
+    # 总量上限：把所有 .jsonl 按日期从老到新排，边删边看大小
+    try:
+        limit = MAX_DATA_MB * 1024 * 1024
+        if dir_size_bytes(DATA) > limit:
+            files = []
+            for device in os.listdir(DATA):
+                d = os.path.join(DATA, device)
+                if not os.path.isdir(d):
+                    continue
+                for name in os.listdir(d):
+                    if name.endswith('.jsonl'):
+                        files.append((name[:10], os.path.join(d, name)))
+            files.sort()
+            for _day, path in files:
+                if dir_size_bytes(DATA) <= limit * 0.9:
+                    break
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+            print('data 目录超过 %d MB，已按日期删除最老的日志' % MAX_DATA_MB, flush=True)
+    except Exception as e:
+        print('prune size error: %s' % e, flush=True)
 
 def main():
     if not TOKEN:
