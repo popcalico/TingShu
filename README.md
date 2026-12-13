@@ -6,8 +6,8 @@
 一个大按钮出声；找书、改设置这些事都在"书架"和"设置"里，老人平时看不到。
 
 <p align="center">
-  <img src="docs/screenshots/home.png" width="23%" />
-  <img src="docs/screenshots/shelf.png" width="23%" />
+  <img src="assets/screenshots/home.png" width="23%" />
+  <img src="assets/screenshots/shelf.png" width="23%" />
 </p>
 
 > 基于开源项目 [abts（阿B听书）](https://github.com/fengqiao57/abts) 改造：
@@ -113,22 +113,20 @@ lib/
 └── models/       TingBook / TingChapter / TingSource
 android/          原生通道（权限 / 装包 / 通知 / 备份）
 server/           日志与远程服务（单文件）
-docs/             工程说明书、安全审查、变更史、故障排查…
-tools/            发布、部署脚本
+tools/            发布脚本
 test/             108 个单元测试
 ```
-
-## 文档
-
-- **[docs/12-工程说明书](docs/12-工程说明书.md)** —— 现状、架构、接口分类、发布流程、铁律
-- **[docs/13-安全审查](docs/13-安全审查.md)** —— 接口权限矩阵、已知风险
-- **[docs/11-变更与决策全史](docs/11-变更与决策全史.md)** —— 每次改动为什么做
 
 ## 隐私
 
 - 书和进度存在手机本地；只有"设备日志"和"家庭"功能会往自建服务器发数据
 - 日志内容**不含**账号密码、Cookie；备份文件也不含凭据
 - 家庭之间互相隔离，看不到彼此的设备
+
+## 关于文档
+
+本仓库只放**源代码和这份 README**。开发笔记、运维手册、变更记录属于内部资料，
+不随仓库分发（里面有家庭设备与服务器细节）。
 
 ## 致谢
 
