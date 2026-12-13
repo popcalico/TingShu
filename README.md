@@ -62,8 +62,6 @@
 
 从 [Releases](../../releases/latest) 下载最新的 APK，允许"安装未知来源应用"即可。
 
-**只有一个安装包。** 标准版和测试版**不是两个包**，装完在
-**设置 → 高级 → 更新通道** 里选：
 
 | 通道 | 含义 |
 |---|---|
@@ -86,12 +84,11 @@ flutter build apk --release
 flutter build apk --release --dart-define=TS_LOG_TOKEN=<你自己的令牌>
 ```
 
-**仓库里没有令牌**（2026-12-01 已从源码移出），所以从 GitHub 下载代码
+**仓库里没有令牌**，所以从 GitHub 下载代码
 不会拿到任何服务器凭据；没有令牌就是功能少一块，不会报错、不影响听书。
 
 libmpv 的 4 个 jar 由 `media_kit_libs_android_audio` 在构建时从 GitHub 下载，
-国内网络常超时，失败时手动放到
-`build/media_kit_libs_android_audio/<版本>/default-{arm64-v8a,armeabi-v7a,x86,x86_64}.jar`。
+
 
 ## 技术栈
 
