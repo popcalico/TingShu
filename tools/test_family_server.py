@@ -154,9 +154,29 @@ def main():
         call('POST', '/remote/ack', {'deviceId': 'devZ', 'id': 0, 'ok': True, 'message': 'x'},
              label='陌生人回执（永远允许）')
 
+        # --- 6.3 目录穿越与非法设备号（2026-12-13 安全审查） ---
+        bad = {'ok': False}
+        # admin（用家庭码加入）不能删本家庭设备日志：只有 owner/超管可以
+        call('DELETE', '/device?device=devC', hdr=B, expect=403,
+             label='admin 删本家庭设备日志（应拒，防误清收听历史）')
+        call('DELETE', '/device?device=..', hdr=S, expect=400,
+             label='device=.. 目录穿越（应 400）')
+        call('GET', '/tail?device=..', hdr=A, expect=400, label='/tail 非法设备号（400）')
+        call('GET', '/export?device=..', hdr=A, expect=400, label='/export 非法设备号（400）')
+        call('PUT', '/remote', {'device': '..', 'action': 'pause'}, hdr=A, expect=400,
+             label='body 里的 device=.. （400）')
+        call('POST', '/report', {'deviceId': '..', 'entries': []}, expect=400,
+             label='上报 deviceId=.. （400）')
+        call('POST', '/state', {'deviceId': '..', 'state': {}}, expect=400,
+             label='心跳 deviceId=.. （400）')
+
         # --- 6.4 候选设备接口已下线（会泄露"所有未归属设备"） ---
         call('GET', '/family/candidates', hdr=A, expect=404,
              label='候选设备接口已删（应 404）')
+        # 家庭的 summary：非超管只能看到自己家
+        summ = call('GET', '/family/summary', hdr=A, label='summary 只含自己家')
+        assert len(summ.get('families') or []) <= 1, summ.get('families')
+
         # /list 的 name 字段：没有别名时回退到机型
         lst = call('GET', '/list', hdr=A, label='列表带统一显示名')
         assert all('name' in d for d in lst['devices']), lst['devices'][:1]

@@ -63,7 +63,10 @@ CATALOG_PUBLIC = os.environ.get('TS_CATALOG_PUBLIC', '/opt/tingshu/www/recommend
 STATE_DIR = os.environ.get('TS_STATE_DIR', '/opt/tingshu-log/state')
 REMOTE_DIR = os.environ.get('TS_REMOTE_DIR', '/opt/tingshu-log/remote')
 
-SAFE = re.compile(r'[^A-Za-z0-9_.-]')
+# 设备号只允许字母数字和 -_。**不能允许点**：
+# 原来允许 '.'，于是 `DELETE /device?device=..` 会 rmtree(DATA/..) ——
+# 把 /opt/tingshu-log 整个删掉；`/report` 也会把 jsonl 写到数据目录外面。
+SAFE = re.compile(r'[^A-Za-z0-9_-]')
 
 # ---------------------------------------------------------------------------
 # 家庭（2026-12-13 起的**影子实验**）
@@ -99,6 +102,25 @@ ADMIN_ROUTES = {
 MIN_ADMIN_CODE = int(os.environ.get('TS_MIN_ADMIN_CODE', '49'))
 
 _family_cache = {'mtime': 0.0, 'members': {}}
+
+# 超管访问来源：IP 变了就记一条到 supreme-access.log。
+# 超管身份只靠"服务器上的设备号"一个因子（用户决定），万一设备号泄露，
+# 这里至少能看出"不是我常用的网络在操作"。
+_sup_last_ip = {}
+
+
+def note_super_access(device, ip):
+    try:
+        if _sup_last_ip.get(device) == ip:
+            return
+        _sup_last_ip[device] = ip
+        line = '%s\t%s\t%s\n' % (
+            datetime.now().strftime('%Y-%m-%d %H:%M:%S'), device, ip)
+        with open(SUPREME_FILE + '.access.log', 'a', encoding='utf-8') as f:
+            f.write(line)
+        print('super access from %s (%s)' % (ip, device), flush=True)
+    except Exception:
+        pass
 _members_cache = {'at': 0.0, 'data': None}
 
 # 家庭码输错锁定（1.2.3）：同一来源 10 次错码 → 锁 60 秒
@@ -630,6 +652,8 @@ class Handler(BaseHTTPRequestHandler):
         key = (self.headers.get('X-TS-Family-Key', '') or '').strip()
         ver = (self.headers.get('X-TS-Version', '') or '').strip()
         sup = bool(dev) and dev in supreme_ids()
+        if sup:
+            note_super_access(dev, self.address_string())
 
         fam = None
         role = ''
@@ -735,6 +759,17 @@ class Handler(BaseHTTPRequestHandler):
             print('family gate error: %s' % e, flush=True)
             return None
 
+    def _body_device(self, payload, key='device'):
+        """从请求体取设备号；非法（空 / `..` / 过滤后成了 unknown）一律返回 ''。
+
+        调用方拿到空串就回 400 —— 绝不把非法值拼进路径。
+        """
+        v = str((payload or {}).get(key) or '').strip()
+        if not v:
+            return ''
+        dev = safe_id(v)
+        return '' if dev == 'unknown' else dev
+
     def _device_arg(self):
         qs = parse_qs(urlparse(self.path).query)
         raw = (qs.get('device') or [''])[0]
@@ -784,7 +819,7 @@ class Handler(BaseHTTPRequestHandler):
             payload = self._read_json()
             if not isinstance(payload, dict):
                 return self._json(400, {'ok': False, 'error': 'bad json'})
-            device = safe_id(payload.get('device'))
+            device = self._body_device(payload)
             name = label(payload.get('name'), 40)
             if not device:
                 return self._json(400, {'ok': False, 'error': 'bad device'})
@@ -804,7 +839,7 @@ class Handler(BaseHTTPRequestHandler):
             payload = self._read_json()
             if not isinstance(payload, dict):
                 return self._json(400, {'ok': False, 'error': 'bad json'})
-            device = safe_id(payload.get('deviceId'))
+            device = self._body_device(payload, 'deviceId')
             dryrun_note('control', device,
                         'would_allow' if family_role(device) else 'would_deny',
                         'in_family' if family_role(device) else 'not_in_family', route='POST /state')
@@ -846,7 +881,7 @@ class Handler(BaseHTTPRequestHandler):
             payload = self._read_json()
             if not isinstance(payload, dict):
                 return self._json(400, {'ok': False, 'error': 'bad json'})
-            device = safe_id(payload.get('deviceId'))
+            device = self._body_device(payload, 'deviceId')
             if not device:
                 return self._json(400, {'ok': False, 'error': 'bad device'})
             dryrun_note('control', device,
@@ -892,6 +927,9 @@ class Handler(BaseHTTPRequestHandler):
         entries = payload.get('entries') or []
         if not isinstance(entries, list):
             return self._json(400, {'ok': False, 'error': 'bad entries'})
+        # 单次最多 2000 条：正常一批几十条，8MB 请求体能塞几万条，
+        # 逐条 json.dumps 会把这个线程拖住。
+        entries = entries[:2000]
 
         # 老版本用随机设备号；升级后同一台手机换成稳定号。
         # App 会把这些旧号一起报上来，这里把旧号的日志并进新号，
@@ -1030,7 +1068,7 @@ class Handler(BaseHTTPRequestHandler):
             payload = self._read_json()
             if not isinstance(payload, dict):
                 return self._json(400, {'ok': False, 'error': 'bad json'})
-            device = safe_id(payload.get('device'))
+            device = self._body_device(payload)
             if not device:
                 return self._json(400, {'ok': False, 'error': 'bad device'})
             # 关键：设备号在请求体里，_family_gate 只看 URL 参数抓不到，
@@ -1149,6 +1187,13 @@ class Handler(BaseHTTPRequestHandler):
         device = self._device_arg()
         if not device:
             return self._json(400, {'ok': False, 'error': 'bad device'})
+        # 删日志是破坏性操作：只允许超管和家庭创建者。
+        # 原来 admin（用家庭码加入的人）也能删，误点就把老人的收听历史清空了，
+        # 家属再想"恢复到误触之前"就没数据了。
+        c = self._caller_cached()
+        if not c['super'] and c['role'] != 'owner':
+            return self._json(403, {'ok': False, 'error': 'owner_only',
+                                    'message': '只有家庭的创建者能删除日志'})
         d = os.path.join(DATA, device)
         if not os.path.isdir(d):
             return self._json(200, {'ok': True, 'removed': False})
@@ -1219,7 +1264,7 @@ class Handler(BaseHTTPRequestHandler):
         payload = self._read_json()
         if not isinstance(payload, dict):
             return self._json(400, {'ok': False, 'error': 'bad json'})
-        device = safe_id(payload.get('deviceId'))
+        device = self._body_device(payload, 'deviceId')
         if not device:
             return self._json(400, {'ok': False, 'error': 'bad device'})
         fam_exist, _ = family_by_device(device)
@@ -1272,7 +1317,7 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(payload, dict):
             return self._json(400, {'ok': False, 'error': 'bad json'})
         code = (label(payload.get('code'), 32) or '').strip()
-        device = safe_id(payload.get('deviceId'))
+        device = self._body_device(payload, 'deviceId')
         if not code or not device:
             return self._json(400, {'ok': False, 'error': 'bad code or device'})
         fam = family_by_code(code)
@@ -1303,6 +1348,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(500, {'ok': False, 'error': 'write failed'})
         with _JOIN_LOCK:
             _join_fail.pop(ip, None)      # 输对了，清掉失败计数
+        # 记下"谁在什么时候用码加入"：家庭码长期有效，万一被转发，
+        # 至少能从这条记录看出多了一台不该有的设备。
+        try:
+            joins = fam.setdefault('joins', [])
+            joins.append({'at': int(time.time() * 1000), 'device': device, 'ip': ip})
+            fam['joins'] = joins[-50:]
+            save_family(fam)
+        except Exception:
+            pass
         meta = read_meta(device)
         meta['familyId'] = fam['familyId']
         if not label(meta.get('deviceName'), 40):
@@ -1317,10 +1371,11 @@ class Handler(BaseHTTPRequestHandler):
     def _family_me(self):
         c = self._caller_cached()
         fam = c['family'] if isinstance(c.get('family'), dict) else None
+        # 不回显自己的设备号：界面上任何地方都不显示它（减少泄露面），
+        # 接口也没必要给（客户端从 AppLog 就知道自己是谁）。
         out = {
             'ok': True,
             'super': bool(c['super']),
-            'device': c['device'],
             'hasFamily': fam is not None,
         }
         if fam:
@@ -1352,7 +1407,7 @@ class Handler(BaseHTTPRequestHandler):
         payload = self._read_json()
         if not isinstance(payload, dict):
             return self._json(400, {'ok': False, 'error': 'bad json'})
-        device = safe_id(payload.get('device'))
+        device = self._body_device(payload)
         if not device:
             return self._json(400, {'ok': False, 'error': 'bad device'})
         role = label(payload.get('role'), 10) or 'member'
@@ -1400,7 +1455,7 @@ class Handler(BaseHTTPRequestHandler):
     def _family_remove_device(self):
         c = self._caller_cached()
         payload = self._read_json()
-        device = safe_id((payload or {}).get('device')) if isinstance(payload, dict) else ''
+        device = self._body_device(payload) if isinstance(payload, dict) else ''
         if not device:
             return self._json(400, {'ok': False, 'error': 'bad device'})
         fam = c['family'] if isinstance(c.get('family'), dict) else None
@@ -1470,8 +1525,11 @@ class Handler(BaseHTTPRequestHandler):
         with _DRY_LOCK:
             _flush_dryrun_locked()
         dry = read_json_file(os.path.join(DRYRUN_DIR, 'summary.json'), {})
+        # 非超管只能看到自己家：否则一个家庭能列出**所有家庭的名字和成员数**
         fams = []
         for fam in families().values():
+            if not c['super'] and fam.get('familyId') != c['familyId']:
+                continue
             fams.append({
                 'familyId': fam.get('familyId'),
                 'name': fam.get('name'),
@@ -1581,7 +1639,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _tail(self):
         device = self._device_arg()
-        if device and not self._allows_device(device):
+        if not device:
+            return self._json(400, {'ok': False, 'error': 'bad device'})
+        if not self._allows_device(device):
             return self._json(403, {'ok': False, 'error': 'device_not_in_family',
                                     'message': '这台设备不在你的家庭里'})
         qs = parse_qs(urlparse(self.path).query)
@@ -1597,7 +1657,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _export(self):
         device = self._device_arg()
-        if device and not self._allows_device(device):
+        if not device:
+            return self._json(400, {'ok': False, 'error': 'bad device'})
+        if not self._allows_device(device):
             return self._json(403, {'ok': False, 'error': 'device_not_in_family',
                                     'message': '这台设备不在你的家庭里'})
         meta = read_meta(device)
@@ -1605,7 +1667,7 @@ class Handler(BaseHTTPRequestHandler):
         rows.sort(key=lambda r: int(r.get('t') or 0))
         lines = [
             '# 听评书 设备日志（服务器导出）',
-            '设备：%s（%s %s）' % (meta.get('deviceName') or '未命名',
+            '设备：%s（%s %s）' % (device_label(device),
                                  meta.get('manufacturer') or '', meta.get('model') or ''),
             '设备ID：%s' % device,
             '版本：%s (%s)' % (meta.get('versionName') or '', meta.get('versionCode') or ''),
