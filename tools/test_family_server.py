@@ -94,7 +94,11 @@ def main():
         # --- 2 创建家庭 ---
         fam = call('POST', '/family/create', {'deviceId': 'devA', 'name': '家'}, label='创建家庭')
         FID, CODE, KEY = fam['familyId'], fam['code'], fam['key']
-        assert len(CODE) == 8 and any(c in '!@#$%^&*' for c in CODE), CODE
+        assert len(CODE) == 8, CODE
+        assert CODE.isalnum(), CODE                      # 只留数字+字母
+        assert any(c.isdigit() for c in CODE), CODE      # 至少一个数字
+        assert any(c.isalpha() for c in CODE), CODE      # 至少一个字母
+        assert CODE == CODE.upper(), CODE                # 统一大写存储
         print('     家庭码=%r 长度=%d 家庭=%s' % (CODE, len(CODE), FID))
         A = {'X-TS-Family': FID, 'X-TS-Family-Key': KEY, 'X-TS-Device': 'devA', 'X-TS-Version': '50'}
         me = call('GET', '/family/me', hdr=A, label='owner 看家庭')
@@ -105,8 +109,8 @@ def main():
         call('POST', '/family/create', {'deviceId': 'devA'}, expect=409, label='重复创建被拒')
 
         # --- 3 加入 + 成员管理 ---
-        call('POST', '/family/join', {'code': CODE, 'deviceId': 'devB', 'deviceName': '老人机'},
-             label='用家庭码加入')
+        call('POST', '/family/join', {'code': CODE.lower(), 'deviceId': 'devB', 'deviceName': '老人机'},
+             label='小写输入也能加入（不分大小写）')
         B = {'X-TS-Family': FID, 'X-TS-Family-Key': KEY, 'X-TS-Device': 'devB', 'X-TS-Version': '50'}
         call('POST', '/family/addDevice', {'device': 'devC', 'role': 'member', 'name': '姥姥'},
              hdr=A, label='管理员代加设备')

@@ -78,7 +78,7 @@ class _FamilyPageState extends State<FamilyPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              '家里已经建过家庭的那台手机上有 8 位家庭码（数字 + 字母 + 特殊字符）。',
+              '家里已经建过家庭的那台手机上有 8 位家庭码：数字 + 字母，不分大小写。',
               style: TextStyle(fontSize: 15, height: 1.5, color: TingColors.muted),
             ),
             const SizedBox(height: 12),
@@ -87,9 +87,10 @@ class _FamilyPageState extends State<FamilyPage> {
               autofocus: true,
               autocorrect: false,
               enableSuggestions: false,
-              style: const TextStyle(fontSize: 22, letterSpacing: 2),
+              textCapitalization: TextCapitalization.characters,
+              style: const TextStyle(fontSize: 24, letterSpacing: 4),
               decoration: const InputDecoration(
-                hintText: '例如 Ab3!k9#Z',
+                hintText: '例如 K7M2QP9X',
                 border: OutlineInputBorder(),
               ),
             ),
@@ -234,6 +235,12 @@ class _FamilyPageState extends State<FamilyPage> {
     );
   }
 
+  /// 8 位码中间加个空格，老人念、家人抄都省事（K7M2 QP9X）
+  String _spaced(String code) {
+    if (code.length != 8) return code;
+    return '${code.substring(0, 4)} ${code.substring(4)}';
+  }
+
   Widget _notJoined(Family f) {
     return Column(
       children: [
@@ -304,7 +311,7 @@ class _FamilyPageState extends State<FamilyPage> {
                   children: [
                     Expanded(
                       child: Text(
-                        '家庭码  ${f.code}',
+                        '家庭码  ${_spaced(f.code)}',
                         style: const TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.w700,

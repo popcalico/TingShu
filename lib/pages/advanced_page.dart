@@ -13,14 +13,11 @@ import '../services/device_perms.dart';
 import '../services/history.dart';
 import '../services/library.dart';
 import '../services/nas/nas_source.dart';
-import '../services/network_guard.dart';
 import '../services/notify_permission.dart';
 import '../services/play_diagnose.dart';
 import '../services/quark/quark_api.dart';
 import '../services/update_service.dart';
 import '../widgets/common.dart';
-import '../widgets/update_prompt.dart';
-import 'log_page.dart';
 import 'setup_page.dart';
 
 /// 高级：把"平时不用动、出事才用"的东西集中到一层里。
@@ -248,71 +245,7 @@ class _AdvancedPageState extends State<AdvancedPage> {
     );
   }
 
-  // ---------- 清除缓存 ----------
-
-  Future<void> _confirmClearCache() async {
-    final cache = CacheEngine.instance;
-    if (cache.usedBytes <= 0) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('清空已存的声音？', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
-        content: Text(
-          '会删掉 ${fmtBytes(cache.usedBytes)} 已下载的声音，书和听到哪儿不会丢。',
-          style: const TextStyle(fontSize: T.fontBody, height: 1.5),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('不了')),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('清空', style: TextStyle(color: TingColors.warn)),
-          ),
-        ],
-      ),
-    );
-    if (ok == true) await cache.clearAll();
-  }
-
   // ---------- 更新 ----------
-
-  Future<void> _checkUpdate() async {
-    final svc = UpdateService.instance;
-    if (!svc.configured) {
-      await _editUpdateUrl();
-      if (!svc.configured) return;
-    }
-    if (!mounted) return;
-    // 移动数据 + 只用 WiFi：查版本也是一次联网，直接说清楚
-    if (NetworkGuard.instance.blocked) {
-      showTip(context, '现在是移动数据，已按设置不检查更新。连上 WiFi 再试。');
-      return;
-    }
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.showSnackBar(const SnackBar(content: Text('正在检查更新…')));
-
-    try {
-      final info = await svc.fetchLatest();
-      if (!mounted) return;
-      if (info == null) {
-        messenger.showSnackBar(
-          const SnackBar(content: Text('服务器返回的内容看不懂，检查一下 version.json 格式')),
-        );
-        return;
-      }
-      if (info.versionCode <= svc.currentCode) {
-        messenger.showSnackBar(
-          SnackBar(content: Text('已经是最新版本 ${svc.currentName}')),
-        );
-        return;
-      }
-      await UpdatePrompt.show(context, info);
-    } catch (e) {
-      if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(content: Text('检查失败：${'$e'.replaceFirst('Exception: ', '')}')),
-      );
-    }
-  }
 
   Future<void> _pickChannel() async {
     final svc = UpdateService.instance;
@@ -355,55 +288,7 @@ class _AdvancedPageState extends State<AdvancedPage> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('已切到${picked == UpdateChannel.beta ? '测试版' : '标准版'}')),
     );
-    await _checkUpdate();
-  }
-
-  Future<void> _editUpdateUrl() async {
-    final ctrl = TextEditingController(text: UpdateService.instance.manifestUrl);
-    final saved = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('更新地址', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '一般不用改。填了就会盖过"更新通道"，用这个地址。\n默认：${UpdateService.stableManifestUrl}',
-              style: const TextStyle(fontSize: 15, height: 1.5, color: TingColors.muted),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctrl,
-              maxLines: 3,
-              minLines: 1,
-              autocorrect: false,
-              keyboardType: TextInputType.url,
-              style: const TextStyle(fontSize: 16),
-              decoration: const InputDecoration(
-                hintText: 'https://',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, ''),
-            child: const Text('恢复默认'),
-          ),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
-    );
-    ctrl.dispose();
-    if (saved == null) return;
-    await UpdateService.instance.setManifestUrl(saved);
-    if (mounted) setState(() {});
+    // 检查更新已移到「设置 → 当前版本」，这里只切通道
   }
 
   // ---------- 调试 ----------
@@ -581,36 +466,7 @@ class _AdvancedPageState extends State<AdvancedPage> {
                 builder: (context, _) => ListView(
                   padding: const EdgeInsets.fromLTRB(T.pagePad, 0, T.pagePad, 24),
                   children: [
-                    _section('手机存储'),
-                    BigRow(
-                      title: '缓存占用',
-                      icon: Icons.sd_storage_rounded,
-                      value: '${fmtBytes(cache.usedBytes)} / 10 G',
-                      onTap: _confirmClearCache,
-                    ),
-                    const SizedBox(height: 10),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
-                        child: LinearProgressIndicator(
-                          value: cache.usedRatio,
-                          minHeight: 12,
-                          backgroundColor: TingColors.line,
-                          color: TingColors.primary,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 4),
-                      child: Text(
-                        '边听边存，最多存 10G。存满以后自动删掉最早听过的那几回，'
-                        '最近听过的会留着，重听不用再下载。',
-                        style: TextStyle(fontSize: 15, height: 1.5, color: TingColors.muted),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
+                    _section('存储'),
                     BigRow(
                       title: '书架备份',
                       icon: Icons.backup_outlined,
@@ -621,13 +477,6 @@ class _AdvancedPageState extends State<AdvancedPage> {
                     const SizedBox(height: 22),
 
                     _section('版本与更新'),
-                    BigRow(
-                      title: '当前版本',
-                      icon: Icons.info_outline_rounded,
-                      value: UpdateService.instance.versionLabel,
-                      onTap: _checkUpdate,
-                    ),
-                    const SizedBox(height: 10),
                     BigRow(
                       title: '更新通道',
                       icon: Icons.swap_vert_rounded,
@@ -703,15 +552,6 @@ class _AdvancedPageState extends State<AdvancedPage> {
                     ),
                     const SizedBox(height: 22),
                     _section('调试'),
-                    BigRow(
-                      title: '设备日志',
-                      icon: Icons.receipt_long_rounded,
-                      value: '看老人做了什么',
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const LogPage()),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
                     BigRow(
                       title: '重新做一遍初始设置',
                       icon: Icons.restart_alt_rounded,

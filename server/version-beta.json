@@ -1,8 +1,8 @@
 {
-  "versionCode": 49,
-  "versionName": "1.2.0",
+  "versionCode": 50,
+  "versionName": "1.2.1",
   "url": "https://ali.popcalico.top/tingshu/tingshu-beta.apk",
-  "size": 38753589,
-  "notes": "大改：网盘/NAS 下线只留网络评书；新增家庭（8位码）；删除更新地址；家庭内才能看日志/远程",
+  "size": 38755512,
+  "notes": "家庭码改数字+字母（不分大小写）；缓存占用/当前版本/设备日志移到设置首页",
   "force": false
 }

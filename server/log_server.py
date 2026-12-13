@@ -108,28 +108,32 @@ _family_cache = {'mtime': 0.0, 'members': {}}
 #
 # 家庭码长期有效；不做"重置"，所以明文保存（文件权限 600），owner 在 App 里可随时再看。
 # ---------------------------------------------------------------------------
-CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*'
-# 去掉了容易混淆的 I/l/O/0/1，也去掉了会破坏 URL 的 / ? & = # 与空格
+# 2026-12-13 用户要求：家庭码只留**数字 + 字母，且不区分大小写**。
+# 统一用大写存储与比对，去掉容易看错的 0/O、1/I/L，老年人念、家属输都省事。
+CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+CODE_IGNORE_CASE = True
 
 
 def gen_family_code(n=FAMILY_CODE_LEN):
-    """8 位家庭码，**保证**至少各含一个数字、大写、小写、特殊字符。
+    """8 位家庭码：大写字母 + 数字，不含易混淆字符，**不区分大小写**。
 
-    纯随机抽 8 位时，约三成结果一个特殊字符都没有（53/61 的 8 次方），
-    所以先各塞一个，再补满、打乱。
+    保证至少各含一个数字和一个字母（否则 8 位全数字读起来像电话号码）。
     """
     import secrets as _secrets
     digits = '23456789'
-    uppers = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
-    lowers = 'abcdefghijkmnopqrstuvwxyz'
-    specs = '!@#$%^&*'
-    if n < 4:
+    letters = 'ABCDEFGHJKMNPQRSTUVWXYZ'
+    if n < 2:
         return ''.join(_secrets.choice(CODE_ALPHABET) for _ in range(n))
-    chars = [_secrets.choice(digits), _secrets.choice(uppers),
-             _secrets.choice(lowers), _secrets.choice(specs)]
-    chars += [_secrets.choice(CODE_ALPHABET) for _ in range(n - 4)]
+    chars = [_secrets.choice(digits), _secrets.choice(letters)]
+    chars += [_secrets.choice(CODE_ALPHABET) for _ in range(n - 2)]
     _secrets.SystemRandom().shuffle(chars)
     return ''.join(chars)
+
+
+def norm_code(v):
+    """家庭码归一化：去空格/横杠，**统一大写**（不区分大小写地比对）。"""
+    s = str(v or '').strip().upper()
+    return ''.join(ch for ch in s if ch.isalnum())
 
 
 def gen_token(n=32):
@@ -159,8 +163,11 @@ def families():
 
 
 def family_by_code(code):
+    want = norm_code(code)
+    if not want:
+        return None
     for fam in families().values():
-        if str(fam.get('code') or '') == code:
+        if norm_code(fam.get('code')) == want:
             return fam
     return None
 
@@ -1047,7 +1054,7 @@ class Handler(BaseHTTPRequestHandler):
         fam = {
             'familyId': 'f_' + _secrets.token_hex(4),
             'name': label(payload.get('name'), 20) or '我的家',
-            'code': gen_family_code(),
+            'code': norm_code(gen_family_code()),
             'key': gen_token(32),
             'createdAt': int(time.time() * 1000),
             'devices': [{

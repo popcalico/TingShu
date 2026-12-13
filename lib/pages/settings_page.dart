@@ -1,14 +1,17 @@
 import 'package:flutter/material.dart';
 
 import '../core/theme/ting_theme.dart';
+import '../services/cache/cache_engine.dart';
 import '../services/library.dart';
 import '../services/recommend_catalog.dart';
 import '../services/network_guard.dart';
 import '../services/update_service.dart';
 import '../widgets/common.dart';
+import '../widgets/update_prompt.dart';
 import '../services/family.dart';
 import 'advanced_page.dart';
 import 'family_page.dart';
+import 'log_page.dart';
 import 'catalog_page.dart';
 import 'network_settings_page.dart';
 import 'remote_page.dart';
@@ -105,6 +108,38 @@ class _SettingsPageState extends State<SettingsPage> {
                     child: Text(
                       '远程恢复、推送、看日志都需要家庭；只有同一个家庭的设备能相互管理',
                       style: TextStyle(fontSize: 15, height: 1.5, color: TingColors.muted),
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+
+                  _section('本机'),
+                  BigRow(
+                    title: '缓存占用',
+                    icon: Icons.sd_storage_rounded,
+                    value: '${fmtBytes(CacheEngine.instance.usedBytes)} / 10 G',
+                    onTap: _confirmClearCache,
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8, left: 4),
+                    child: Text(
+                      '边听边存，最多 10G。存满自动删最早听过的，最近听过的会留着。点一下可清空。',
+                      style: TextStyle(fontSize: 15, height: 1.5, color: TingColors.muted),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  BigRow(
+                    title: '当前版本',
+                    icon: Icons.info_outline_rounded,
+                    value: UpdateService.instance.versionLabel,
+                    onTap: _checkUpdate,
+                  ),
+                  const SizedBox(height: 10),
+                  BigRow(
+                    title: '设备日志',
+                    icon: Icons.receipt_long_rounded,
+                    value: '看老人做了什么',
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const LogPage()),
                     ),
                   ),
                   const SizedBox(height: 22),
@@ -208,6 +243,66 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ),
     );
+  }
+
+
+  // ---------- 缓存与更新（1.2.1 起从「高级」移到这一页） ----------
+
+  Future<void> _confirmClearCache() async {
+    final cache = CacheEngine.instance;
+    if (cache.usedBytes <= 0) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('清空已存的声音？', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+        content: Text(
+          '会删掉 ${fmtBytes(cache.usedBytes)} 已下载的声音，书和听到哪儿不会丢。',
+          style: const TextStyle(fontSize: T.fontBody, height: 1.5),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('不了')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('清空', style: TextStyle(color: TingColors.warn)),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await cache.clearAll();
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _checkUpdate() async {
+    final svc = UpdateService.instance;
+    if (!svc.configured) {
+      showTip(context, '这台手机没配置更新地址，检查不了更新');
+      return;
+    }
+    if (!mounted) return;
+    if (NetworkGuard.instance.blocked) {
+      showTip(context, '现在是移动数据，已按设置不检查更新。连上 WiFi 再试。');
+      return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(const SnackBar(content: Text('正在检查更新…')));
+    try {
+      final info = await svc.fetchLatest();
+      if (!mounted) return;
+      if (info == null) {
+        messenger.showSnackBar(const SnackBar(content: Text('服务器返回的内容看不懂')));
+        return;
+      }
+      if (info.versionCode <= svc.currentCode) {
+        messenger.showSnackBar(SnackBar(content: Text('已经是最新版本 ${svc.currentName}')));
+        return;
+      }
+      await UpdatePrompt.show(context, info);
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text('检查失败：${'$e'.replaceFirst('Exception: ', '')}')));
+    }
   }
 
   Widget _section(String text) => Padding(
